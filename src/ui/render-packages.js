@@ -1,5 +1,4 @@
 import { packageCoverage } from "../domain/skills.js";
-import { formatTokens } from "./format.js";
 
 function buildPackageCard(app, name) {
   const { state } = app;

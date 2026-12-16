@@ -11,7 +11,6 @@ import {
 } from "../domain/skills.js";
 import { formatTokens } from "./format.js";
 
-const BUDGET_WARN = 1000;
 const BUDGET_BAD = 2000;
 
 export function renderKpis(app) {

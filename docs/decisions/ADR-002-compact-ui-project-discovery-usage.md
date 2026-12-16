@@ -25,7 +25,7 @@ La primera UI de la extensión escondía paquetes y filtros en el panel compacto
 - Migración automática al siguiente guardado sobre configuraciones anteriores.
 
 ### 4. Cruce de skills existentes con consentimiento
-- `src/discover.js` escanea `.claude/skills`, `.agents/skills`, `.opencode/skills` y rutas locales del array `skills`.
+- `src/application/discovery-service.js` escanea `.claude/skills`, `.agents/skills`, `.opencode/skills` y rutas locales del array `skills` (con apoyo del servicio local para junctions/symlinks).
 - Clasifica: en banco y proyecto, solo en proyecto (externas), y fuentes no legibles.
 - Las externas no se tocan hasta que el usuario pulsa **Permitir gestión**; el consentimiento se guarda por proyecto en `host.storage`.
 - Gestionar solo añade/quita reglas de permiso; no copia ni modifica archivos externos.

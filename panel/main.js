@@ -13244,7 +13244,8 @@ Resumen/descripcion: ${skill.description}`;
     }
   });
   setInterval(async () => {
-    if (document.hidden || els.usagePane.hidden || state.usageLoading || state.importing || state.loading) return;
+    if (document.hidden || els.usagePane.hidden || state.usageLoading || state.importing || state.loading || state.saving || els.confirmDialog.open)
+      return;
     const previousCount = state.usageEvents.length;
     const previousLast = state.usageEvents.length ? state.usageEvents[state.usageEvents.length - 1].ts : "";
     await loadUsageRaw();
