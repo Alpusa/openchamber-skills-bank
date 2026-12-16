@@ -10,6 +10,11 @@ import {
 import { loadBank, loadSkillContent } from "./application/bank-service.js";
 import { discoverProjectSkills } from "./application/discovery-service.js";
 import {
+  inspectSkillViaService,
+  importSkillViaService,
+  registerImportedSkill,
+} from "./application/import-service.js";
+import {
   readUsageEvents,
   appendExtensionEvent,
   clearUsageEvents,
@@ -23,7 +28,7 @@ import {
   splitFrontmatter,
 } from "./domain/skills.js";
 import { skillEffect } from "./domain/config.js";
-import { formatTokens, errorText } from "./ui/format.js";
+import { formatBytes, formatTokens, errorText } from "./ui/format.js";
 import {
   confirmAction,
   hideToast,
@@ -35,6 +40,7 @@ import {
   initStaticFocusKeys,
 } from "./ui/feedback.js";
 import { renderDetail } from "./ui/render-skills.js";
+import { renderImportPreview, resetImportForm, showImportError } from "./ui/import-dialog.js";
 import { renderAll } from "./ui/render-all.js";
 import { getElements } from "./ui/elements.js";
 
@@ -85,6 +91,8 @@ const state = {
   usageDay: null,
   usageLoading: false,
   importing: false,
+  importPreview: null,
+  importBusy: false,
   undo: null,
   toastTimer: null,
   toastActionHandler: null,
@@ -673,6 +681,146 @@ function formatLastUsedForReport(ts) {
   return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString();
 }
 
+function openImportDialog(prefill = {}) {
+  resetImportForm(app, prefill);
+  if (typeof els.importDialog.showModal === "function") {
+    if (!els.importDialog.open) els.importDialog.showModal();
+  } else {
+    els.importDialog.setAttribute("open", "");
+  }
+  if (prefill.sourcePath) void inspectImportPreview();
+  else els.importSource.focus();
+}
+
+async function inspectImportPreview() {
+  if (state.importBusy) return null;
+  const sourcePath = els.importSource.value.trim();
+  const id = els.importId.value.trim() || null;
+  const mode = els.importMode.value;
+  showImportError(app, "");
+  if (!sourcePath) {
+    showImportError(app, "Indica la ruta de la carpeta de la skill o de su SKILL.md.");
+    els.importSource.focus();
+    els.importConfirmBtn.disabled = true;
+    return null;
+  }
+  state.importBusy = true;
+  els.importInspectBtn.disabled = true;
+  els.importConfirmBtn.disabled = true;
+  els.importInspectBtn.textContent = "Revisando…";
+  try {
+    const preview = await inspectSkillViaService(host, {
+      directory: state.directory,
+      sourcePath,
+      bankPath: state.bankPath,
+      id,
+    });
+    state.importPreview = preview;
+    renderImportPreview(app, preview);
+    if (mode === "move" && !preview.canMove) {
+      showImportError(app, preview.moveReason || "No se puede mover esta skill; usa Solo copiar.");
+      return preview;
+    }
+    els.importConfirmBtn.disabled = false;
+    return preview;
+  } catch (error) {
+    state.importPreview = null;
+    els.importPreview.hidden = true;
+    showImportError(app, errorText(error));
+    return null;
+  } finally {
+    state.importBusy = false;
+    els.importInspectBtn.disabled = false;
+    els.importInspectBtn.textContent = "Revisar";
+  }
+}
+
+async function importSkillFromBank() {
+  if (state.importBusy) return;
+  const sourcePath = els.importSource.value.trim();
+  const mode = els.importMode.value === "move" ? "move" : "copy";
+  const preview = await inspectImportPreview();
+  if (!preview) return;
+  if (mode === "move" && !preview.canMove) return;
+  const wasActive = state.skills.some((skill) => skill.id === preview.id)
+    ? state.active.has(preview.id)
+    : state.discovered.external.some((skill) => skill.id === preview.id)
+      ? state.managedExternal.has(preview.id)
+        ? state.active.has(preview.id)
+        : true
+      : false;
+  const actionLabel = preview.targetExists ? "Reemplazar" : mode === "move" ? "Mover al banco" : "Importar al banco";
+  const lines = [
+    `Origen: ${preview.sourceDir || sourcePath}`,
+    `Destino: ${preview.targetPath}`,
+    `Modo: ${mode === "move" ? "Mover y quitar el origen tras verificar la copia" : "Solo copiar (el origen se conserva)"}`,
+    `Contenido: ${preview.filesCount} archivo${preview.filesCount === 1 ? "" : "s"} · ${formatBytes(preview.totalBytes)}`,
+    `Licencia detectada: ${preview.license}${preview.licenseFiles.length ? ` (${preview.licenseFiles.join(", ")})` : ""}`,
+  ];
+  if (preview.targetExists) lines.push("Ya existe una skill con ese ID: se guardará un backup en .backups antes de reemplazarla.");
+  if (mode === "move" && preview.outsideProject) lines.push("El origen está fuera del proyecto actual: la carpeta original se eliminará tras verificar la copia.");
+  const okConfirm = await confirmAction(app, {
+    title: preview.targetExists ? `¿Reemplazar «${preview.id}» en el banco?` : `¿Importar «${preview.id}» al banco?`,
+    body: lines.join("\n"),
+    confirmLabel: actionLabel,
+    danger: mode === "move" || preview.targetExists,
+  });
+  if (!okConfirm) return;
+
+  state.importBusy = true;
+  els.importConfirmBtn.disabled = true;
+  els.importConfirmBtn.textContent = "Importando…";
+  try {
+    let result = await importSkillViaService(host, {
+      directory: state.directory,
+      sourcePath,
+      bankPath: state.bankPath,
+      id: preview.id,
+      mode,
+      overwrite: false,
+    });
+    if (!result.ok && result.code === "conflict") {
+      const overwrite = await confirmAction(app, {
+        title: `¿Reemplazar «${preview.id}»?`,
+        body: `Ya existe una skill «${preview.id}» en el banco.\nSe guardará una copia de seguridad en .backups antes de reemplazarla y no se puede deshacer desde el panel.`,
+        confirmLabel: "Reemplazar",
+        danger: true,
+      });
+      if (!overwrite) return;
+      result = await importSkillViaService(host, {
+        directory: state.directory,
+        sourcePath,
+        bankPath: state.bankPath,
+        id: preview.id,
+        mode,
+        overwrite: true,
+      });
+    }
+    if (!result.ok) throw new Error(result.error || "No se pudo importar la skill al banco.");
+    await registerImportedSkill(host, state.bankPath, result);
+    els.importDialog.close();
+    await loadAll();
+    if (wasActive && state.directory && state.skills.some((skill) => skill.id === result.id) && !state.active.has(result.id)) {
+      await persistActive(new Set(state.active).add(result.id), { silent: true });
+    }
+    state.selectedId = result.id;
+    saveUiState();
+    renderAll(app);
+    showToast(
+      app,
+      `Skill «${result.id}» ${mode === "move" ? "movida" : "copiada"} al banco${result.backupPath ? " (con backup de la versión anterior)" : ""}.`,
+      "success",
+    );
+  } catch (error) {
+    showImportError(app, errorText(error));
+  } finally {
+    state.importBusy = false;
+    els.importConfirmBtn.disabled = false;
+    els.importConfirmBtn.textContent = "Importar al banco";
+    renderAll(app);
+  }
+}
+
 function updateLayout(surface) {
   state.surface = surface || state.surface;
   const compact = state.surface === "panel" || window.matchMedia("(max-width: 1024px)").matches;
@@ -707,6 +855,7 @@ const actions = {
   copyId,
   openSkillFromUsage,
   copyUsageReport,
+  openImportDialog,
   openPanel: (name) => openPanel(app, name),
   clearFilters,
 };
@@ -772,6 +921,22 @@ els.deactivateAll.addEventListener("click", () => {
 });
 els.undoBtn.addEventListener("click", () => void undoActive());
 els.closeDetail.addEventListener("click", closeDetail);
+els.importCancelBtn.addEventListener("click", () => els.importDialog.close());
+els.importInspectBtn.addEventListener("click", () => void inspectImportPreview());
+els.importConfirmBtn.addEventListener("click", () => void importSkillFromBank());
+for (const el of [els.importSource, els.importId, els.importMode]) {
+  const reset = () => {
+    state.importPreview = null;
+    els.importConfirmBtn.disabled = true;
+    showImportError(app, "");
+  };
+  el.addEventListener("input", reset);
+  el.addEventListener("change", reset);
+}
+els.importDialog.addEventListener("close", () => {
+  state.importPreview = null;
+  showImportError(app, "");
+});
 
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {

@@ -147,6 +147,12 @@ export function initStaticFocusKeys(app) {
     [els.activateVisible, "bulk-activate"],
     [els.deactivateVisible, "bulk-deactivate"],
     [els.deactivateAll, "bulk-deactivate-all"],
+    [els.importSource, "import-source"],
+    [els.importId, "import-id"],
+    [els.importMode, "import-mode"],
+    [els.importCancelBtn, "import-cancel"],
+    [els.importInspectBtn, "import-inspect"],
+    [els.importConfirmBtn, "import-confirm"],
   ];
   for (const [el, key] of pairs) if (el) el.dataset.focusKey = key;
 }

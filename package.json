@@ -1,6 +1,6 @@
 {
   "name": "openchamber-skills-bank",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Personal skills bank dashboard for OpenChamber: per-project activation, project skill discovery and usage analytics using native OpenCode V2 skills and permissions.",
   "license": "MIT",

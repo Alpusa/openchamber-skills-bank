@@ -32,6 +32,7 @@ Casos de uso que orquestan dominio y puertos del host:
 - `discovery-service.js`: escanear fuentes de skills del proyecto y clasificarlas entre banco, externas y no legibles.
 - `project-service.js`: leer/escribir la configuración nativa del proyecto, persistir reglas por ID y almacenar consentimiento por proyecto.
 - `usage-service.js`: leer/escribir/limpiar eventos locales y solicitar el backfill al servicio de la extensión.
+- `import-service.js`: inspeccionar/importar skills externas al banco mediante el servicio local y registrar procedencia/licencia en `catalog.json`. El formato del banco está documentado en `docs/bank-format.md`.
 
 Los servicios reciben el objeto `host` como puerto (inyección de dependencias); no crean el cliente de OpenChamber.
 

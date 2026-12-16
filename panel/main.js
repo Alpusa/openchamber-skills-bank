@@ -10898,6 +10898,85 @@ ${description}`),
     return { external, matched, unreadable };
   }
 
+  // src/application/import-service.js
+  async function postService(host2, path, payload) {
+    const response = await host2.serviceRequest({
+      method: "POST",
+      path,
+      body: JSON.stringify(payload)
+    });
+    let data = null;
+    try {
+      data = JSON.parse(response.body);
+    } catch {
+      data = null;
+    }
+    if (!data) throw new Error(`Respuesta inv\xE1lida del servicio local (HTTP ${response.status})`);
+    if (response.status >= 400 && data.ok !== false) {
+      throw new Error(data.error || `Error del servicio local (HTTP ${response.status})`);
+    }
+    if (response.status >= 400 && data.ok === false && data.code !== "conflict") {
+      throw new Error(data.error || `Error del servicio local (HTTP ${response.status})`);
+    }
+    return data;
+  }
+  async function inspectSkillViaService(host2, { directory, sourcePath, bankPath, id }) {
+    return postService(host2, "/inspect-skill", {
+      directory: directory || null,
+      sourcePath,
+      bankPath,
+      id: id || null
+    });
+  }
+  async function importSkillViaService(host2, { directory, sourcePath, bankPath, id, mode, overwrite = false }) {
+    return postService(host2, "/import-skill", {
+      directory: directory || null,
+      sourcePath,
+      bankPath,
+      id: id || null,
+      mode: mode === "move" ? "move" : "copy",
+      overwrite: Boolean(overwrite)
+    });
+  }
+  async function registerImportedSkill(host2, bankPath, result) {
+    const catalogPath = `${bankPath}/catalog.json`;
+    let text = '{\n  "skills": {}\n}\n';
+    try {
+      const { content } = await host2.readFile(catalogPath);
+      text = content;
+    } catch (error) {
+      if (error?.code !== "NOT_FOUND") throw error;
+    }
+    const parsed = parse2(text, [], { allowTrailingComma: true, disallowComments: false });
+    const valid = parsed && typeof parsed === "object" && !Array.isArray(parsed);
+    const baseText = valid ? text : '{\n  "skills": {}\n}\n';
+    const existingSkills = valid && parsed.skills && typeof parsed.skills === "object" && !Array.isArray(parsed.skills) ? parsed.skills : {};
+    const existing = existingSkills[result.id] && typeof existingSkills[result.id] === "object" ? existingSkills[result.id] : {};
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const license = result.license || existing.license || "unverified";
+    const entry = {
+      category: existing.category || "imported",
+      origin: "imported",
+      license,
+      credits: {
+        source: result.sourceDir || result.sourceInput || existing?.credits?.source || "importada",
+        note: `Copia de respaldo importada el ${now} (${result.mode === "move" ? "movida" : "copiada"}). Licencia detectada: ${license}. Verificar t\xE9rminos antes de redistribuir.`
+      },
+      tip: existing.tip || "",
+      importedFrom: result.sourceDir || result.sourceInput || "",
+      importedAt: now,
+      importMode: result.mode,
+      checksum: result.checksum || ""
+    };
+    const options = { formattingOptions: { insertSpaces: true, tabSize: 2, eol: "\n" } };
+    let nextText = baseText;
+    if (!valid || !parsed.skills || typeof parsed.skills !== "object" || Array.isArray(parsed.skills)) {
+      nextText = applyEdits(nextText, modify(nextText, ["skills"], {}, options));
+    }
+    nextText = applyEdits(nextText, modify(nextText, ["skills", result.id], entry, options));
+    await host2.writeFile(catalogPath, nextText);
+  }
+
   // src/application/usage-service.js
   var USAGE_DIR = "~/.opencode-skills-bank/usage";
   var PLUGIN_EVENTS_PATH = `${USAGE_DIR}/events-plugin.jsonl`;
@@ -10960,6 +11039,12 @@ ${description}`),
     const days = Math.floor(hours / 24);
     if (days < 30) return `hace ${days} d`;
     return date.toLocaleDateString();
+  }
+  function formatBytes(bytes) {
+    const value = Math.max(0, Number(bytes) || 0);
+    if (value >= 1024 * 1024) return `${new Intl.NumberFormat("es", { maximumFractionDigits: 1 }).format(value / (1024 * 1024))} MB`;
+    if (value >= 1024) return `${new Intl.NumberFormat("es", { maximumFractionDigits: 1 }).format(value / 1024)} KB`;
+    return `${value} B`;
   }
   function errorText2(error) {
     if (error && typeof error === "object" && typeof error.code === "string" && typeof error.message === "string") {
@@ -11109,7 +11194,13 @@ ${description}`),
       [els2.undoBtn, "undo"],
       [els2.activateVisible, "bulk-activate"],
       [els2.deactivateVisible, "bulk-deactivate"],
-      [els2.deactivateAll, "bulk-deactivate-all"]
+      [els2.deactivateAll, "bulk-deactivate-all"],
+      [els2.importSource, "import-source"],
+      [els2.importId, "import-id"],
+      [els2.importMode, "import-mode"],
+      [els2.importCancelBtn, "import-cancel"],
+      [els2.importInspectBtn, "import-inspect"],
+      [els2.importConfirmBtn, "import-confirm"]
     ];
     for (const [el2, key] of pairs2) if (el2) el2.dataset.focusKey = key;
   }
@@ -11332,6 +11423,66 @@ ${description}`),
       previewBlock.appendChild(pre);
     }
     els2.detailBody.appendChild(previewBlock);
+  }
+
+  // src/ui/import-dialog.js
+  function resetImportForm(app2, prefill = {}) {
+    const { els: els2, state: state2 } = app2;
+    state2.importPreview = null;
+    els2.importSource.value = prefill.sourcePath || "";
+    els2.importId.value = prefill.id || "";
+    els2.importMode.value = prefill.mode === "move" ? "move" : "copy";
+    els2.importPreview.hidden = true;
+    els2.importPreview.innerHTML = "";
+    els2.importError.hidden = true;
+    els2.importError.textContent = "";
+    els2.importInspectBtn.disabled = false;
+    els2.importInspectBtn.textContent = "Revisar";
+    els2.importConfirmBtn.disabled = true;
+    els2.importConfirmBtn.textContent = "Importar al banco";
+  }
+  function showImportError(app2, message) {
+    const { els: els2 } = app2;
+    els2.importError.hidden = !message;
+    els2.importError.textContent = message || "";
+  }
+  function renderImportPreview(app2, preview) {
+    const { els: els2 } = app2;
+    els2.importPreview.innerHTML = "";
+    els2.importPreview.hidden = false;
+    const dl = document.createElement("dl");
+    const addRow = (label, value, mono2 = false) => {
+      const dt = document.createElement("dt");
+      dt.textContent = label;
+      const dd = document.createElement("dd");
+      if (mono2) dd.className = "mono";
+      dd.textContent = value;
+      dl.append(dt, dd);
+    };
+    addRow("ID destino", preview.id, true);
+    addRow("Origen", preview.sourceDir || preview.sourceInput, true);
+    addRow("Destino", preview.targetPath, true);
+    addRow("Contenido", `${preview.filesCount} archivo${preview.filesCount === 1 ? "" : "s"} \xB7 ${formatBytes(preview.totalBytes)}`);
+    addRow("Licencia", `${preview.license}${preview.licenseFiles.length ? ` \xB7 ${preview.licenseFiles.join(", ")}` : ""}`);
+    if (preview.description) addRow("Descripci\xF3n", preview.description);
+    addRow("Coste estimado", `${formatTokens(preview.descriptionTokens)} tok/sesi\xF3n`);
+    if (preview.targetExists) addRow("Conflicto", "Ya existe una skill con ese ID; se pedir\xE1 confirmaci\xF3n para reemplazarla con backup.");
+    if (preview.canMove) {
+      addRow(
+        "Mover y quitar",
+        preview.outsideProject ? "Disponible: el origen est\xE1 fuera del proyecto y se eliminar\xE1 la carpeta original tras verificar la copia." : "Disponible: se copiar\xE1 y se eliminar\xE1 la carpeta original del proyecto tras verificar la copia."
+      );
+    } else {
+      addRow("Mover y quitar", `No disponible: ${preview.moveReason}`);
+    }
+    els2.importPreview.appendChild(dl);
+    if (preview.fileSample.length) {
+      const sample = document.createElement("div");
+      sample.className = "hint";
+      sample.style.marginTop = "6px";
+      sample.textContent = `Archivos: ${preview.fileSample.join(", ")}${preview.filesCount > preview.fileSample.length ? "\u2026" : ""}`;
+      els2.importPreview.appendChild(sample);
+    }
   }
 
   // src/ui/shell.js
@@ -11621,6 +11772,18 @@ ${description}`),
   function renderProject(app2) {
     const { state: state2, els: els2 } = app2;
     els2.projectContent.innerHTML = "";
+    const toolbar = document.createElement("div");
+    toolbar.className = "proj-toolbar";
+    const importBtn = document.createElement("button");
+    importBtn.type = "button";
+    importBtn.className = "btn small primary";
+    importBtn.textContent = "Importar desde ruta\u2026";
+    importBtn.title = "Copia o mueve una skill al banco desde una carpeta o SKILL.md";
+    importBtn.dataset.focusKey = "import-from-path";
+    importBtn.disabled = state2.importBusy;
+    importBtn.addEventListener("click", () => app2.actions.openImportDialog({}));
+    toolbar.appendChild(importBtn);
+    els2.projectContent.appendChild(toolbar);
     if (!state2.directory) {
       const empty = document.createElement("div");
       empty.className = "detail-empty";
@@ -11698,6 +11861,17 @@ ${description}`),
         desc.textContent = skill.description || "(sin descripci\xF3n)";
         const row = document.createElement("div");
         row.className = "proj-row";
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "button";
+        saveBtn.className = "btn small";
+        saveBtn.textContent = "Guardar en el banco";
+        saveBtn.title = "Copia esta skill al banco personal y reg\xEDstrala en catalog.json";
+        saveBtn.dataset.focusKey = `ext-save:${skill.id}`;
+        saveBtn.disabled = state2.saving || state2.importBusy;
+        saveBtn.addEventListener(
+          "click",
+          () => app2.actions.openImportDialog({ sourcePath: skill.path, id: skill.id, mode: "copy" })
+        );
         if (managed) {
           const tag = document.createElement("span");
           tag.className = `state-tag${active2 ? " on" : ""}`;
@@ -11719,7 +11893,7 @@ ${description}`),
           revoke.dataset.focusKey = `ext-revoke:${skill.id}`;
           revoke.disabled = state2.saving;
           revoke.addEventListener("click", () => app2.actions.revokeExternal(skill.id));
-          row.append(tag, sw, revoke);
+          row.append(tag, sw, saveBtn, revoke);
         } else {
           const note = document.createElement("span");
           note.className = "proj-note";
@@ -11732,7 +11906,7 @@ ${description}`),
           allow.dataset.focusKey = `ext-allow:${skill.id}`;
           allow.disabled = state2.saving;
           allow.addEventListener("click", () => app2.actions.permitExternal(skill.id));
-          row.append(note, allow);
+          row.append(note, saveBtn, allow);
         }
         card.append(head, source, desc, row);
         list.appendChild(card);
@@ -12449,7 +12623,16 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
       toast: document.querySelector("#toast"),
       toastMsg: document.querySelector("#toastMsg"),
       toastAction: document.querySelector("#toastAction"),
-      toastClose: document.querySelector("#toastClose")
+      toastClose: document.querySelector("#toastClose"),
+      importDialog: document.querySelector("#importDialog"),
+      importSource: document.querySelector("#importSource"),
+      importId: document.querySelector("#importId"),
+      importMode: document.querySelector("#importMode"),
+      importPreview: document.querySelector("#importPreview"),
+      importError: document.querySelector("#importError"),
+      importCancelBtn: document.querySelector("#importCancelBtn"),
+      importInspectBtn: document.querySelector("#importInspectBtn"),
+      importConfirmBtn: document.querySelector("#importConfirmBtn")
     };
   }
 
@@ -12500,6 +12683,8 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
     usageDay: null,
     usageLoading: false,
     importing: false,
+    importPreview: null,
+    importBusy: false,
     undo: null,
     toastTimer: null,
     toastActionHandler: null
@@ -13061,6 +13246,137 @@ Resumen/descripcion: ${skill.description}`;
     const date = new Date(ts);
     return Number.isNaN(date.getTime()) ? "\u2014" : date.toLocaleString();
   }
+  function openImportDialog(prefill = {}) {
+    resetImportForm(app, prefill);
+    if (typeof els.importDialog.showModal === "function") {
+      if (!els.importDialog.open) els.importDialog.showModal();
+    } else {
+      els.importDialog.setAttribute("open", "");
+    }
+    if (prefill.sourcePath) void inspectImportPreview();
+    else els.importSource.focus();
+  }
+  async function inspectImportPreview() {
+    if (state.importBusy) return null;
+    const sourcePath = els.importSource.value.trim();
+    const id = els.importId.value.trim() || null;
+    const mode = els.importMode.value;
+    showImportError(app, "");
+    if (!sourcePath) {
+      showImportError(app, "Indica la ruta de la carpeta de la skill o de su SKILL.md.");
+      els.importSource.focus();
+      els.importConfirmBtn.disabled = true;
+      return null;
+    }
+    state.importBusy = true;
+    els.importInspectBtn.disabled = true;
+    els.importConfirmBtn.disabled = true;
+    els.importInspectBtn.textContent = "Revisando\u2026";
+    try {
+      const preview = await inspectSkillViaService(host, {
+        directory: state.directory,
+        sourcePath,
+        bankPath: state.bankPath,
+        id
+      });
+      state.importPreview = preview;
+      renderImportPreview(app, preview);
+      if (mode === "move" && !preview.canMove) {
+        showImportError(app, preview.moveReason || "No se puede mover esta skill; usa Solo copiar.");
+        return preview;
+      }
+      els.importConfirmBtn.disabled = false;
+      return preview;
+    } catch (error) {
+      state.importPreview = null;
+      els.importPreview.hidden = true;
+      showImportError(app, errorText2(error));
+      return null;
+    } finally {
+      state.importBusy = false;
+      els.importInspectBtn.disabled = false;
+      els.importInspectBtn.textContent = "Revisar";
+    }
+  }
+  async function importSkillFromBank() {
+    if (state.importBusy) return;
+    const sourcePath = els.importSource.value.trim();
+    const mode = els.importMode.value === "move" ? "move" : "copy";
+    const preview = await inspectImportPreview();
+    if (!preview) return;
+    if (mode === "move" && !preview.canMove) return;
+    const wasActive = state.skills.some((skill) => skill.id === preview.id) ? state.active.has(preview.id) : state.discovered.external.some((skill) => skill.id === preview.id) ? state.managedExternal.has(preview.id) ? state.active.has(preview.id) : true : false;
+    const actionLabel = preview.targetExists ? "Reemplazar" : mode === "move" ? "Mover al banco" : "Importar al banco";
+    const lines = [
+      `Origen: ${preview.sourceDir || sourcePath}`,
+      `Destino: ${preview.targetPath}`,
+      `Modo: ${mode === "move" ? "Mover y quitar el origen tras verificar la copia" : "Solo copiar (el origen se conserva)"}`,
+      `Contenido: ${preview.filesCount} archivo${preview.filesCount === 1 ? "" : "s"} \xB7 ${formatBytes(preview.totalBytes)}`,
+      `Licencia detectada: ${preview.license}${preview.licenseFiles.length ? ` (${preview.licenseFiles.join(", ")})` : ""}`
+    ];
+    if (preview.targetExists) lines.push("Ya existe una skill con ese ID: se guardar\xE1 un backup en .backups antes de reemplazarla.");
+    if (mode === "move" && preview.outsideProject) lines.push("El origen est\xE1 fuera del proyecto actual: la carpeta original se eliminar\xE1 tras verificar la copia.");
+    const okConfirm = await confirmAction(app, {
+      title: preview.targetExists ? `\xBFReemplazar \xAB${preview.id}\xBB en el banco?` : `\xBFImportar \xAB${preview.id}\xBB al banco?`,
+      body: lines.join("\n"),
+      confirmLabel: actionLabel,
+      danger: mode === "move" || preview.targetExists
+    });
+    if (!okConfirm) return;
+    state.importBusy = true;
+    els.importConfirmBtn.disabled = true;
+    els.importConfirmBtn.textContent = "Importando\u2026";
+    try {
+      let result = await importSkillViaService(host, {
+        directory: state.directory,
+        sourcePath,
+        bankPath: state.bankPath,
+        id: preview.id,
+        mode,
+        overwrite: false
+      });
+      if (!result.ok && result.code === "conflict") {
+        const overwrite = await confirmAction(app, {
+          title: `\xBFReemplazar \xAB${preview.id}\xBB?`,
+          body: `Ya existe una skill \xAB${preview.id}\xBB en el banco.
+Se guardar\xE1 una copia de seguridad en .backups antes de reemplazarla y no se puede deshacer desde el panel.`,
+          confirmLabel: "Reemplazar",
+          danger: true
+        });
+        if (!overwrite) return;
+        result = await importSkillViaService(host, {
+          directory: state.directory,
+          sourcePath,
+          bankPath: state.bankPath,
+          id: preview.id,
+          mode,
+          overwrite: true
+        });
+      }
+      if (!result.ok) throw new Error(result.error || "No se pudo importar la skill al banco.");
+      await registerImportedSkill(host, state.bankPath, result);
+      els.importDialog.close();
+      await loadAll();
+      if (wasActive && state.directory && state.skills.some((skill) => skill.id === result.id) && !state.active.has(result.id)) {
+        await persistActive(new Set(state.active).add(result.id), { silent: true });
+      }
+      state.selectedId = result.id;
+      saveUiState();
+      renderAll(app);
+      showToast(
+        app,
+        `Skill \xAB${result.id}\xBB ${mode === "move" ? "movida" : "copiada"} al banco${result.backupPath ? " (con backup de la versi\xF3n anterior)" : ""}.`,
+        "success"
+      );
+    } catch (error) {
+      showImportError(app, errorText2(error));
+    } finally {
+      state.importBusy = false;
+      els.importConfirmBtn.disabled = false;
+      els.importConfirmBtn.textContent = "Importar al banco";
+      renderAll(app);
+    }
+  }
   function updateLayout(surface) {
     state.surface = surface || state.surface;
     const compact = state.surface === "panel" || window.matchMedia("(max-width: 1024px)").matches;
@@ -13094,6 +13410,7 @@ Resumen/descripcion: ${skill.description}`;
     copyId,
     openSkillFromUsage,
     copyUsageReport,
+    openImportDialog,
     openPanel: (name) => openPanel(app, name),
     clearFilters
   };
@@ -13156,6 +13473,22 @@ Resumen/descripcion: ${skill.description}`;
   });
   els.undoBtn.addEventListener("click", () => void undoActive());
   els.closeDetail.addEventListener("click", closeDetail);
+  els.importCancelBtn.addEventListener("click", () => els.importDialog.close());
+  els.importInspectBtn.addEventListener("click", () => void inspectImportPreview());
+  els.importConfirmBtn.addEventListener("click", () => void importSkillFromBank());
+  for (const el2 of [els.importSource, els.importId, els.importMode]) {
+    const reset = () => {
+      state.importPreview = null;
+      els.importConfirmBtn.disabled = true;
+      showImportError(app, "");
+    };
+    el2.addEventListener("input", reset);
+    el2.addEventListener("change", reset);
+  }
+  els.importDialog.addEventListener("close", () => {
+    state.importPreview = null;
+    showImportError(app, "");
+  });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       if (els.confirmDialog.open) return;

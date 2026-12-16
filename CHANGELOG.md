@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.0] - 2026-12-16
+
+- **Guardar en el banco / Importar desde ruta**: copia o mueve skills externas al banco personal.
+- Servicio local: endpoints `/inspect-skill` y `/import-skill` con validación de ID/frontmatter, verificación SHA-256, detección de licencias, copia de recursos/binarios y bloqueo de `move` sobre junctions/symlinks.
+- Conflictos de ID: confirmación + backup automático en `.backups/<id>-<timestamp>/`.
+- Registro de procedencia y licencia en `catalog.json` (`origin: imported`, `importedFrom`, `importedAt`, `importMode`, `checksum`).
+- Documentación completa del formato del banco en `docs/bank-format.md`, incluyendo respaldo legal/licencias.
+- Tests de importación (copia, mover, conflicto, reemplazo con backup, ID inválido, skill plana y catálogo).
+
 ## [0.3.0] - 2026-12-16
 
 - Arquitectura limpia por capas: `domain/`, `application/`, `infrastructure/`, `ui/` y `main.js` como composition root.

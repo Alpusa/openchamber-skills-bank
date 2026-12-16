@@ -329,7 +329,16 @@
       .confirm-dialog form { display: flex; flex-direction: column; gap: var(--s-3); padding: var(--s-5); }
       .confirm-dialog h2 { margin: 0; font-size: var(--fs-md); }
       .confirm-dialog p { margin: 0; color: var(--sb-muted); font-size: var(--fs-sm); line-height: 1.5; white-space: pre-line; }
-      .dialog-actions { display: flex; justify-content: flex-end; gap: var(--s-2); margin-top: var(--s-2); }
+      .dialog-actions { display: flex; justify-content: flex-end; gap: var(--s-2); margin-top: var(--s-2); flex-wrap: wrap; }
+      .import-dialog { width: min(580px, calc(100vw - 32px)); }
+      .import-body { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-5); }
+      .field-label { font-size: var(--fs-xs); font-weight: 600; margin-top: 4px; }
+      .import-body .text-input { width: 100%; flex: 0 0 auto; }
+      .import-preview { border: 1px solid var(--sb-line-soft); border-radius: var(--r-sm); background: var(--sb-surface-2); padding: 8px 9px; font-size: var(--fs-xs); line-height: 1.5; }
+      .import-preview dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; margin: 0; }
+      .import-preview dt { color: var(--sb-muted); }
+      .import-preview dd { margin: 0; overflow-wrap: anywhere; }
+      .proj-toolbar { display: flex; justify-content: flex-end; margin-bottom: var(--s-2); }
 
       /* Modo expandido */
       body[data-layout="expanded"] .compact-summary,
@@ -520,6 +529,29 @@
             <button id="confirmOk" class="btn primary" value="confirm" type="submit">Confirmar</button>
           </div>
         </form>
+      </dialog>
+
+      <dialog id="importDialog" class="confirm-dialog import-dialog" aria-labelledby="importTitle">
+        <div class="import-body">
+          <h2 id="importTitle">Importar skill al banco</h2>
+          <p class="hint">Copia la carpeta completa de la skill (SKILL.md, referencias, scripts, assets y licencias) al banco y la registra en <code>catalog.json</code>. El original no se toca si eliges “Solo copiar”.</p>
+          <label class="field-label" for="importSource">Ruta de la skill (carpeta o <code>SKILL.md</code>)</label>
+          <input id="importSource" class="text-input" type="text" spellcheck="false" placeholder=".opencode/skills/mi-skill o C:\ruta\mi-skill" />
+          <label class="field-label" for="importId">ID en el banco <span class="muted">(opcional)</span></label>
+          <input id="importId" class="text-input" type="text" spellcheck="false" placeholder="se detecta del nombre de la carpeta" />
+          <label class="field-label" for="importMode">Modo de importación</label>
+          <select id="importMode" class="text-input">
+            <option value="copy">Solo copiar (recomendado)</option>
+            <option value="move">Mover y quitar del proyecto</option>
+          </select>
+          <div id="importPreview" class="import-preview" hidden></div>
+          <div id="importError" class="banner error" role="alert" hidden></div>
+          <div class="dialog-actions">
+            <button id="importCancelBtn" class="btn" type="button">Cancelar</button>
+            <button id="importInspectBtn" class="btn" type="button">Revisar</button>
+            <button id="importConfirmBtn" class="btn primary" type="button" disabled>Importar al banco</button>
+          </div>
+        </div>
       </dialog>
 
       <div id="toast" class="toast" role="status" data-kind="info" hidden>

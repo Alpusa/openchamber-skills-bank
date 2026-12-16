@@ -19,6 +19,13 @@ export function formatLastUsed(ts) {
   return date.toLocaleDateString();
 }
 
+export function formatBytes(bytes) {
+  const value = Math.max(0, Number(bytes) || 0);
+  if (value >= 1024 * 1024) return `${new Intl.NumberFormat("es", { maximumFractionDigits: 1 }).format(value / (1024 * 1024))} MB`;
+  if (value >= 1024) return `${new Intl.NumberFormat("es", { maximumFractionDigits: 1 }).format(value / 1024)} KB`;
+  return `${value} B`;
+}
+
 export function errorText(error) {
   if (error && typeof error === "object" && typeof error.code === "string" && typeof error.message === "string") {
     return `${error.code}: ${error.message}`;

@@ -3,6 +3,18 @@ import { formatTokens } from "./format.js";
 export function renderProject(app) {
   const { state, els } = app;
   els.projectContent.innerHTML = "";
+  const toolbar = document.createElement("div");
+  toolbar.className = "proj-toolbar";
+  const importBtn = document.createElement("button");
+  importBtn.type = "button";
+  importBtn.className = "btn small primary";
+  importBtn.textContent = "Importar desde ruta…";
+  importBtn.title = "Copia o mueve una skill al banco desde una carpeta o SKILL.md";
+  importBtn.dataset.focusKey = "import-from-path";
+  importBtn.disabled = state.importBusy;
+  importBtn.addEventListener("click", () => app.actions.openImportDialog({}));
+  toolbar.appendChild(importBtn);
+  els.projectContent.appendChild(toolbar);
   if (!state.directory) {
     const empty = document.createElement("div");
     empty.className = "detail-empty";
@@ -91,6 +103,16 @@ export function renderProject(app) {
 
       const row = document.createElement("div");
       row.className = "proj-row";
+      const saveBtn = document.createElement("button");
+      saveBtn.type = "button";
+      saveBtn.className = "btn small";
+      saveBtn.textContent = "Guardar en el banco";
+      saveBtn.title = "Copia esta skill al banco personal y regístrala en catalog.json";
+      saveBtn.dataset.focusKey = `ext-save:${skill.id}`;
+      saveBtn.disabled = state.saving || state.importBusy;
+      saveBtn.addEventListener("click", () =>
+        app.actions.openImportDialog({ sourcePath: skill.path, id: skill.id, mode: "copy" }),
+      );
       if (managed) {
         const tag = document.createElement("span");
         tag.className = `state-tag${active ? " on" : ""}`;
@@ -112,7 +134,7 @@ export function renderProject(app) {
         revoke.dataset.focusKey = `ext-revoke:${skill.id}`;
         revoke.disabled = state.saving;
         revoke.addEventListener("click", () => app.actions.revokeExternal(skill.id));
-        row.append(tag, sw, revoke);
+        row.append(tag, sw, saveBtn, revoke);
       } else {
         const note = document.createElement("span");
         note.className = "proj-note";
@@ -125,7 +147,7 @@ export function renderProject(app) {
         allow.dataset.focusKey = `ext-allow:${skill.id}`;
         allow.disabled = state.saving;
         allow.addEventListener("click", () => app.actions.permitExternal(skill.id));
-        row.append(note, allow);
+        row.append(note, saveBtn, allow);
       }
       card.append(head, source, desc, row);
       list.appendChild(card);

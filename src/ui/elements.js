@@ -81,5 +81,14 @@ export function getElements() {
   toastMsg: document.querySelector("#toastMsg"),
   toastAction: document.querySelector("#toastAction"),
   toastClose: document.querySelector("#toastClose"),
+  importDialog: document.querySelector("#importDialog"),
+  importSource: document.querySelector("#importSource"),
+  importId: document.querySelector("#importId"),
+  importMode: document.querySelector("#importMode"),
+  importPreview: document.querySelector("#importPreview"),
+  importError: document.querySelector("#importError"),
+  importCancelBtn: document.querySelector("#importCancelBtn"),
+  importInspectBtn: document.querySelector("#importInspectBtn"),
+  importConfirmBtn: document.querySelector("#importConfirmBtn"),
 };
 }

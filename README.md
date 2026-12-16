@@ -3,7 +3,7 @@
 Extensión de OpenChamber para gestionar un banco personal de skills por proyecto usando la configuración nativa de OpenCode V2 (reglas `allow`/`deny` por ID, sin servidor propio ni copias de skills).
 
 - Repo: `https://github.com/Alpusa/openchamber-skills-bank`
-- Versión: `0.3.0` · Licencia MIT
+- Versión: `0.4.0` · Licencia MIT
 - Probado con OpenChamber `2.10.2` y OpenCode `2.4.6`
 
 ## Qué hace
@@ -27,7 +27,7 @@ Extensión de OpenChamber para gestionar un banco personal de skills por proyect
 | Inactiva | Regla `deny <id>`: oculta al modelo | 0 tokens de sesión |
 | Invocar | Carga manual desde el detalle de la skill | Solo al usarla |
 
-## Cruce de skills existentes (`Proyecto`)
+## Cruce de skills existentes (`Proyecto`) e importación al banco
 
 La extensión escanea `.opencode/skills`, `.claude/skills`, `.agents/skills` y las rutas locales del array `skills` de la configuración:
 
@@ -35,6 +35,7 @@ La extensión escanea `.opencode/skills`, `.claude/skills`, `.agents/skills` y l
 - **En banco y en el proyecto**: las marca como cubiertas por la versión del banco y sincroniza su estado activo cuando OpenCode las expone por defecto (sin reglas explícitas).
 - **Solo en el proyecto (externas)**: aparecen como `Sin gestionar`. No se tocan hasta que el usuario pulsa **Permitir gestión**; el consentimiento se guarda por proyecto.
 - **Gestionadas**: entran en el conteo de tokens, se pueden activar/desactivar y se puede **Dejar de gestionar** (quita sus reglas de permiso, sin tocar archivos).
+- **Guardar en el banco / Importar desde ruta**: copia o mueve una skill externa (carpeta o `SKILL.md`) al banco personal, conserva licencias/recursos, registra procedencia en `catalog.json` y hace backup antes de reemplazar. Documentado en [`docs/bank-format.md`](docs/bank-format.md).
 
 ## Analítica de uso (`Uso`)
 
@@ -131,7 +132,7 @@ Antes de hacer público el repo o publicar una release:
 1. `npm ci && npm test && npm run build`
 2. Confirmar que `panel/main.js` actualizado está commiteado.
 3. Revisar `package.json` (versión, `engines.openchamber`, permisos).
-4. Crear tag `v0.3.0` y release en GitHub.
+4. Crear tag `v0.4.0` y release en GitHub.
 5. Instalar desde **Settings → Extensions** con `https://github.com/Alpusa/openchamber-skills-bank`.
 
 ## Licencia
