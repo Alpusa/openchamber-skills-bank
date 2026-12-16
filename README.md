@@ -38,6 +38,20 @@ La extensión escanea `.opencode/skills`, `.claude/skills`, `.agents/skills` y l
 - Las **cargas automáticas** del modelo se registran con el plugin incluido (`plugin/index.js`, permiso “Añadir un plugin a OpenCode”): observa la herramienta `skill` y escribe `~/.opencode-skills-bank/usage/events-plugin.jsonl`.
 - Privacidad: solo metadatos locales (timestamp, proyecto, sesión, ID de skill, origen). Nunca prompts ni contenido de conversaciones. Retención 90 días y botón **Borrar historial**.
 
+### Importar historial anterior (backfill)
+
+Para no empezar desde cero, el repo incluye un importador que lee la base local de OpenCode (sesiones V1 y V2) y genera eventos para las skills del banco actual:
+
+```bash
+npm run backfill                 # importa solo skills del banco actual
+npm run backfill -- --dry-run    # muestra resumen sin escribir
+npm run backfill -- --all-skills # incluye cualquier skill histórica
+```
+
+- Salida: `~/.opencode-skills-bank/usage/events-backfill.jsonl` (se lee y borra junto con el resto del historial).
+- Toma de cada llamada histórica a la herramienta `skill`: timestamp, proyecto, sesión, `callId`, `skillId` y origen `auto`; no copia prompts ni contenido.
+- Deduplica por `callId` frente a los eventos del plugin, así que puedes ejecutarlo de nuevo sin duplicar.
+
 ## Instalación
 
 1. En OpenChamber: **Settings → Extensions → Add**.

@@ -10577,6 +10577,7 @@ ${description}`),
   var USAGE_DIR = "~/.opencode-skills-bank/usage";
   var PLUGIN_EVENTS_PATH = `${USAGE_DIR}/events-plugin.jsonl`;
   var EXT_EVENTS_PATH = `${USAGE_DIR}/events-extension.jsonl`;
+  var BACKFILL_EVENTS_PATH = `${USAGE_DIR}/events-backfill.jsonl`;
   var USAGE_RETENTION_DAYS = 90;
   var MAX_EXT_EVENTS = 1500;
   function normalizeProjectPath(value) {
@@ -10612,7 +10613,7 @@ ${description}`),
   async function readUsageEvents(host2) {
     const events = [];
     const errors = [];
-    for (const path of [EXT_EVENTS_PATH, PLUGIN_EVENTS_PATH]) {
+    for (const path of [EXT_EVENTS_PATH, BACKFILL_EVENTS_PATH, PLUGIN_EVENTS_PATH]) {
       try {
         const { content } = await host2.readFile(path);
         events.push(...parseEventLines(content));
@@ -10654,6 +10655,7 @@ ${description}`),
   }
   async function clearUsageEvents(host2) {
     await host2.writeFile(EXT_EVENTS_PATH, "");
+    await host2.writeFile(BACKFILL_EVENTS_PATH, "");
     await host2.writeFile(PLUGIN_EVENTS_PATH, "");
   }
   function localDayKey(date) {
@@ -11932,7 +11934,7 @@ Resumen/descripcion: ${skill.description}`;
       empty.className = "usage-box";
       const msg = document.createElement("div");
       msg.className = "insight";
-      msg.innerHTML = "<b>A\xFAn no hay invocaciones registradas en este periodo.</b><br>Las invocaciones manuales desde <b>Invocar</b> se registran siempre. Para registrar tambi\xE9n las cargas autom\xE1ticas que hace el modelo, instala la extensi\xF3n con permiso de <b>A\xF1adir un plugin a OpenCode</b> y vuelve a abrir OpenCode.";
+      msg.innerHTML = "<b>A\xFAn no hay invocaciones registradas en este periodo.</b><br>Las invocaciones manuales desde <b>Invocar</b> se registran siempre. Para registrar tambi\xE9n las cargas autom\xE1ticas que hace el modelo, instala la extensi\xF3n con permiso de <b>A\xF1adir un plugin a OpenCode</b> y vuelve a abrir OpenCode. Para importar el historial anterior ejecuta <code>npm run backfill</code> en el repo de la extensi\xF3n y pulsa <b>Actualizar uso</b>.";
       empty.appendChild(msg);
       els.usageContent.appendChild(empty);
     } else {
@@ -12064,7 +12066,7 @@ Resumen/descripcion: ${skill.description}`;
     }
     const footnote = document.createElement("div");
     footnote.className = "hint";
-    footnote.textContent = "Historial local en ~/.opencode-skills-bank/usage (solo IDs de skill, hora, proyecto, sesi\xF3n y origen; nunca prompts ni contenido). Retenci\xF3n: 90 d\xEDas.";
+    footnote.textContent = "Historial local en ~/.opencode-skills-bank/usage (solo IDs de skill, hora, proyecto, sesi\xF3n y origen; nunca prompts ni contenido). Retenci\xF3n: 90 d\xEDas. Historial anterior importable con npm run backfill.";
     els.usageContent.appendChild(footnote);
   }
   function renderControls() {

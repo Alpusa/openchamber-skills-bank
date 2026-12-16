@@ -7,7 +7,8 @@
   "scripts": {
     "build": "esbuild src/main.js --bundle --format=iife --platform=browser --target=es2020 --outfile=panel/main.js",
     "watch": "esbuild src/main.js --bundle --format=iife --platform=browser --target=es2020 --outfile=panel/main.js --watch",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "backfill": "node scripts/backfill-usage.mjs"
   },
   "openchamber": {
     "apiVersion": 1,

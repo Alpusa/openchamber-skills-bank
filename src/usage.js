@@ -1,6 +1,7 @@
 export const USAGE_DIR = "~/.opencode-skills-bank/usage";
 export const PLUGIN_EVENTS_PATH = `${USAGE_DIR}/events-plugin.jsonl`;
 export const EXT_EVENTS_PATH = `${USAGE_DIR}/events-extension.jsonl`;
+export const BACKFILL_EVENTS_PATH = `${USAGE_DIR}/events-backfill.jsonl`;
 export const USAGE_RETENTION_DAYS = 90;
 const MAX_EXT_EVENTS = 1500;
 
@@ -47,7 +48,7 @@ export function trimEvents(events, now = Date.now(), retentionDays = USAGE_RETEN
 export async function readUsageEvents(host) {
   const events = [];
   const errors = [];
-  for (const path of [EXT_EVENTS_PATH, PLUGIN_EVENTS_PATH]) {
+  for (const path of [EXT_EVENTS_PATH, BACKFILL_EVENTS_PATH, PLUGIN_EVENTS_PATH]) {
     try {
       const { content } = await host.readFile(path);
       events.push(...parseEventLines(content));
@@ -92,6 +93,7 @@ export async function appendExtensionEvent(host, event) {
 
 export async function clearUsageEvents(host) {
   await host.writeFile(EXT_EVENTS_PATH, "");
+  await host.writeFile(BACKFILL_EVENTS_PATH, "");
   await host.writeFile(PLUGIN_EVENTS_PATH, "");
 }
 

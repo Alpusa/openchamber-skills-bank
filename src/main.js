@@ -1322,7 +1322,7 @@ function renderUsage() {
     const msg = document.createElement("div");
     msg.className = "insight";
     msg.innerHTML =
-      "<b>Aún no hay invocaciones registradas en este periodo.</b><br>Las invocaciones manuales desde <b>Invocar</b> se registran siempre. Para registrar también las cargas automáticas que hace el modelo, instala la extensión con permiso de <b>Añadir un plugin a OpenCode</b> y vuelve a abrir OpenCode.";
+      "<b>Aún no hay invocaciones registradas en este periodo.</b><br>Las invocaciones manuales desde <b>Invocar</b> se registran siempre. Para registrar también las cargas automáticas que hace el modelo, instala la extensión con permiso de <b>Añadir un plugin a OpenCode</b> y vuelve a abrir OpenCode. Para importar el historial anterior ejecuta <code>npm run backfill</code> en el repo de la extensión y pulsa <b>Actualizar uso</b>.";
     empty.appendChild(msg);
     els.usageContent.appendChild(empty);
   } else {
@@ -1468,7 +1468,7 @@ function renderUsage() {
   const footnote = document.createElement("div");
   footnote.className = "hint";
   footnote.textContent =
-    "Historial local en ~/.opencode-skills-bank/usage (solo IDs de skill, hora, proyecto, sesión y origen; nunca prompts ni contenido). Retención: 90 días.";
+    "Historial local en ~/.opencode-skills-bank/usage (solo IDs de skill, hora, proyecto, sesión y origen; nunca prompts ni contenido). Retención: 90 días. Historial anterior importable con npm run backfill.";
   els.usageContent.appendChild(footnote);
 }
 

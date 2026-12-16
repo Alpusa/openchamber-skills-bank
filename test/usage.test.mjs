@@ -7,6 +7,7 @@ import {
   sameProject,
   EXT_EVENTS_PATH,
   PLUGIN_EVENTS_PATH,
+  BACKFILL_EVENTS_PATH,
   appendExtensionEvent,
   readUsageEvents,
 } from "../src/usage.js";
@@ -78,11 +79,12 @@ test("appendExtensionEvent persists trimmed events to the extension events file"
   assert.deepEqual(read.errors, []);
 });
 
-test("readUsageEvents merges plugin and extension files", async () => {
+test("readUsageEvents merges plugin, extension and backfill files", async () => {
   const host = mockHost({
     [EXT_EVENTS_PATH]: JSON.stringify({ ts: "2026-12-16T10:00:00.000Z", event: "skill_loaded", skillId: "manual-one", project: "C:/p", trigger: "manual" }) + "\n",
+    [BACKFILL_EVENTS_PATH]: JSON.stringify({ ts: "2026-12-16T10:30:00.000Z", event: "skill_loaded", skillId: "backfill-one", project: "C:/p", trigger: "auto", backfilled: true }) + "\n",
     [PLUGIN_EVENTS_PATH]: JSON.stringify({ ts: "2026-12-16T11:00:00.000Z", event: "skill_loaded", skillId: "auto-one", project: "C:/p", trigger: "auto" }) + "\n",
   });
   const read = await readUsageEvents(host);
-  assert.deepEqual(read.events.map((e) => e.skillId), ["manual-one", "auto-one"]);
+  assert.deepEqual(read.events.map((e) => e.skillId), ["manual-one", "backfill-one", "auto-one"]);
 });
