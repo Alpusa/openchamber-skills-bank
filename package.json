@@ -1,0 +1,43 @@
+{
+  "name": "openchamber-skills-bank",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Personal skills bank dashboard for OpenChamber: per-project activation using native OpenCode V2 skills and permissions.",
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/main.js --bundle --format=iife --platform=browser --target=es2020 --outfile=panel/main.js",
+    "watch": "esbuild src/main.js --bundle --format=iife --platform=browser --target=es2020 --outfile=panel/main.js --watch",
+    "test": "node --test test/*.test.mjs"
+  },
+  "openchamber": {
+    "apiVersion": 1,
+    "engines": {
+      "openchamber": ">=1.24.0"
+    },
+    "id": "skills-bank",
+    "name": "Skills Bank",
+    "icon": "book-2",
+    "contributes": {
+      "panel": {
+        "entry": "panel/index.html",
+        "mobile": true
+      },
+      "page": true,
+      "capabilities": [
+        "files"
+      ],
+      "filesystem": [
+        "~/Documents/opencode-skills/**",
+        "~/opencode-skills/**"
+      ]
+    }
+  },
+  "dependencies": {
+    "@openchamber/sdk": "^2.10.2",
+    "jsonc-parser": "^3.3.1",
+    "yaml": "^2.8.1"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Skills Bank</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --line: var(--border, rgba(127, 127, 127, 0.28));
+        --panel: var(--card, rgba(127, 127, 127, 0.07));
+        --accent: var(--primary, #2563eb);
+        --accent-fg: var(--primary-foreground, #ffffff);
+        --text: var(--foreground, CanvasText);
+        --muted: var(--muted-foreground, rgba(127, 127, 127, 0.9));
+        --ok: var(--success, #16a34a);
+        --warn: var(--warning, #d97706);
+        --bad: var(--destructive, #dc2626);
+        --radius: var(--radius, 8px);
+        --font: var(--font-sans, var(--font, system-ui, -apple-system, "Segoe UI", sans-serif));
+        --mono: var(--font-mono, var(--mono, ui-monospace, SFMono-Regular, Consolas, monospace));
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; background: transparent; color: var(--text); font: 13px/1.45 var(--font); }
+      button, input, select { font: inherit; color: inherit; }
+      button { cursor: pointer; }
+      button:disabled { opacity: 0.5; cursor: default; }
+      [hidden] { display: none !important; }
+
+      #app { height: 100%; display: flex; flex-direction: column; min-height: 0; gap: 8px; padding: 10px 12px 12px; }
+
+      .topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+      .brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
+      .brand-mark {
+        width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center;
+        background: var(--accent); color: var(--accent-fg); font-weight: 700; font-size: 14px; flex: 0 0 auto;
+      }
+      h1 { font-size: 15px; margin: 0; line-height: 1.15; font-weight: 650; }
+      .project-line { font-size: 11px; color: var(--muted); max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .topbar-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+      .btn { border: 1px solid var(--line); background: transparent; color: var(--text); border-radius: 7px; padding: 5px 9px; line-height: 1.2; white-space: nowrap; }
+      .btn:hover:not(:disabled) { background: rgba(127, 127, 127, 0.12); }
+      .btn.primary { background: var(--accent); color: var(--accent-fg); border-color: transparent; }
+      .btn.primary:hover:not(:disabled) { filter: brightness(1.06); background: var(--accent); }
+      .btn.danger { color: var(--bad); }
+      .btn.small { padding: 3px 7px; font-size: 11px; border-radius: 6px; }
+      .btn.icon { padding: 5px 8px; }
+
+      .bank-panel, .help-panel {
+        border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 9px 10px;
+      }
+      .bank-row { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
+      .text-input {
+        flex: 1 1 220px; min-width: 0; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--line);
+        background: transparent; color: var(--text);
+      }
+      .hint { color: var(--muted); font-size: 11px; line-height: 1.35; }
+      .help-panel h3 { margin: 0 0 4px; font-size: 12px; }
+      .help-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+      .help-item { border: 1px solid var(--line); border-radius: 7px; padding: 7px 8px; background: color-mix(in srgb, var(--panel) 65%, transparent); }
+      .help-item b { display: block; margin-bottom: 2px; }
+      .help-item span { color: var(--muted); font-size: 11.5px; }
+      @media (max-width: 720px) { .help-grid { grid-template-columns: 1fr; } }
+
+      .error-banner { border: 1px solid color-mix(in srgb, var(--bad) 45%, var(--line)); color: var(--bad); background: color-mix(in srgb, var(--bad) 9%, transparent); border-radius: 7px; padding: 7px 9px; font-size: 12px; white-space: pre-wrap; }
+
+      .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+      .kpi { border: 1px solid var(--line); background: var(--panel); border-radius: var(--radius); padding: 8px 10px; min-width: 0; }
+      .kpi-label { display: block; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+      .kpi strong { display: block; font-size: 17px; line-height: 1.2; margin-top: 2px; font-variant-numeric: tabular-nums; }
+      .kpi-sub { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .kpi.budget-ok strong { color: var(--ok); }
+      .kpi.budget-warn strong { color: var(--warn); }
+      .kpi.budget-bad strong { color: var(--bad); }
+
+      .mobile-actions { display: none; gap: 6px; }
+      .mobile-actions .btn { flex: 1; text-align: center; }
+
+      .main-grid { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 215px minmax(0, 1fr) 300px; gap: 8px; position: relative; }
+      .sidebar, .content, .detail {
+        border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); min-height: 0; min-width: 0;
+      }
+      .sidebar { padding: 9px; display: flex; flex-direction: column; gap: 9px; overflow: auto; }
+      .sidebar-head, .detail-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+      .close-btn { display: none; border: 0; background: transparent; color: var(--muted); padding: 2px 5px; font-size: 14px; line-height: 1; }
+      .section-label { font-size: 10.5px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 4px; display: flex; justify-content: space-between; align-items: baseline; gap: 4px; }
+      .filter-group { display: flex; flex-direction: column; }
+      .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+      .chip-btn {
+        border: 1px solid var(--line); background: transparent; color: var(--text); border-radius: 999px;
+        padding: 2px 7px; font-size: 11px; line-height: 1.45; white-space: nowrap;
+      }
+      .chip-btn:hover:not(:disabled) { background: rgba(127, 127, 127, 0.12); }
+      .chip-btn.active { background: var(--accent); color: var(--accent-fg); border-color: transparent; }
+      select.text-input { flex: 0 0 auto; width: 100%; }
+
+      .packages { display: flex; flex-direction: column; gap: 5px; }
+      .pkg-card { border: 1px solid var(--line); border-radius: 7px; padding: 5px 6px; background: color-mix(in srgb, var(--panel) 55%, transparent); display: flex; flex-direction: column; gap: 4px; }
+      .pkg-top { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+      .pkg-name { font-size: 11.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .pkg-count { font-size: 10.5px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+      .pkg-actions { display: flex; gap: 4px; }
+      .pkg-actions .btn { flex: 1; padding: 2px 5px; font-size: 10.5px; }
+
+      .content { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+      .content-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+      .content-toolbar h2 { font-size: 13px; margin: 0; display: inline; }
+      .result-count { font-size: 11px; color: var(--muted); margin-left: 5px; }
+      .bulk-actions { display: flex; gap: 5px; flex-wrap: wrap; }
+      .skill-list { flex: 1 1 auto; overflow: auto; min-height: 100px; }
+      .skill-row {
+        display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 8px; align-items: start;
+        padding: 9px 10px; border-bottom: 1px solid var(--line); cursor: pointer; outline: none;
+      }
+      .skill-row:last-child { border-bottom: 0; }
+      .skill-row:hover, .skill-row:focus-visible { background: rgba(127, 127, 127, 0.08); }
+      .skill-row.selected { background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: inset 2px 0 0 var(--accent); }
+      .skill-row.inactive .skill-id, .skill-row.inactive .skill-desc { opacity: 0.68; }
+      .switch-wrap { display: flex; align-items: center; justify-content: center; padding-top: 1px; }
+      .switch { width: 28px; height: 16px; border-radius: 999px; border: 1px solid var(--line); background: rgba(127, 127, 127, 0.18); position: relative; padding: 0; flex: 0 0 auto; }
+      .switch::after { content: ""; position: absolute; width: 12px; height: 12px; border-radius: 50%; top: 1px; left: 1px; background: var(--muted); transition: left 0.12s ease; }
+      .switch.on { background: var(--accent); border-color: transparent; }
+      .switch.on::after { left: 13px; background: var(--accent-fg); }
+      .switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+      .skill-main { min-width: 0; }
+      .skill-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .skill-id { font-family: var(--mono); font-weight: 650; font-size: 12px; overflow-wrap: anywhere; }
+      .badge { font-size: 10.5px; border-radius: 999px; padding: 1px 6px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+      .badge.cat { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+      .badge.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, var(--line)); }
+      .skill-desc { color: var(--muted); font-size: 12px; margin-top: 2px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+      .state-tag { font-size: 10px; text-transform: uppercase; letter-spacing: 0.03em; color: var(--muted); white-space: nowrap; padding-top: 2px; }
+      .state-tag.on { color: var(--ok); }
+      .list-empty { padding: 22px 12px; text-align: center; color: var(--muted); font-size: 12px; }
+
+      .detail { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+      .detail-head { padding: 8px 10px; border-bottom: 1px solid var(--line); }
+      .detail-body { padding: 10px; overflow: auto; min-height: 0; display: flex; flex-direction: column; gap: 9px; }
+      .detail-title { font-family: var(--mono); font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
+      .detail-desc { font-size: 12px; color: var(--text); }
+      .meta-grid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 8px; font-size: 11.5px; border-top: 1px solid var(--line); padding-top: 8px; }
+      .meta-grid dt { color: var(--muted); }
+      .meta-grid dd { margin: 0; overflow-wrap: anywhere; }
+      .detail-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+      .preview { margin: 0; padding: 8px; border: 1px solid var(--line); border-radius: 7px; background: color-mix(in srgb, var(--panel) 45%, transparent); font: 11px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 230px; overflow: auto; }
+      .detail-empty { color: var(--muted); font-size: 12px; padding: 18px 4px; text-align: center; }
+      .detail-hint { color: var(--muted); font-size: 11px; line-height: 1.35; }
+
+      .toast { position: fixed; right: 16px; bottom: 14px; max-width: min(380px, calc(100% - 32px)); border: 1px solid var(--line); border-radius: 8px; padding: 8px 11px; background: var(--card, #1f2937); color: var(--text); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22); font-size: 12px; z-index: 50; }
+      .toast.error { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
+
+      @media (max-width: 920px) {
+        #app { padding: 8px; gap: 6px; }
+        .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+        .kpi { padding: 6px 8px; }
+        .kpi strong { font-size: 15px; }
+        .mobile-actions { display: flex; }
+        .main-grid { grid-template-columns: 1fr; }
+        .sidebar, .detail { display: none; }
+        .sidebar.open, .detail.open { display: flex; position: absolute; inset: 0; z-index: 20; background: var(--background, Canvas); }
+        .close-btn { display: inline-block; }
+        .project-line { max-width: 220px; }
+        .content-toolbar { padding: 7px 8px; }
+        .skill-row { padding: 9px 8px; }
+        .bulk-actions .btn { padding: 4px 6px; font-size: 11px; }
+        .topbar-actions .btn { padding: 5px 7px; font-size: 11.5px; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">SB</div>
+          <div>
+            <h1>Skills Bank</h1>
+            <div id="project" class="project-line">Sin proyecto abierto</div>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button id="helpBtn" class="btn small" type="button" aria-expanded="false">¿Cómo funciona?</button>
+          <button id="bankBtn" class="btn small" type="button" aria-expanded="false" title="Configurar banco de skills">Banco</button>
+          <button id="refreshBtn" class="btn small icon" type="button" title="Recargar banco y configuración" aria-label="Recargar">↻</button>
+        </div>
+      </header>
+
+      <section id="bankPanel" class="bank-panel" hidden>
+        <div class="bank-row">
+          <input id="bankPath" class="text-input" type="text" spellcheck="false" placeholder="~/Documents/opencode-skills" aria-label="Ruta del banco de skills" />
+          <button id="saveBank" class="btn primary small" type="button">Guardar ruta</button>
+          <button id="reloadBank" class="btn small" type="button">Recargar banco</button>
+        </div>
+        <div class="hint" style="margin-top: 5px">Rutas soportadas: <code>~/Documents/opencode-skills</code> o <code>~/opencode-skills</code>. Debe contener <code>skills/</code>, <code>packages.json</code> y <code>catalog.json</code>.</div>
+      </section>
+
+      <section id="helpPanel" class="help-panel" hidden>
+        <h3>¿Cómo funciona?</h3>
+        <div class="help-grid">
+          <div class="help-item"><b>Activa</b><span>OpenCode la anuncia al modelo; cuesta solo nombre + descripción por sesión y puede invocarse automáticamente.</span></div>
+          <div class="help-item"><b>Inactiva</b><span>Se oculta al modelo con <code>deny</code>: 0 tokens de sesión y no se carga de forma nativa.</span></div>
+          <div class="help-item"><b>Invocar</b><span>Lectura manual bajo demanda: coloca las instrucciones de la skill en el cuadro de chat sin enviarlas.</span></div>
+        </div>
+        <div class="hint" style="margin-top: 6px">La extensión gestiona las reglas <code>skill</code> y la entrada del banco en <code>skills</code> de este proyecto; conserva el resto de la configuración. Archivo: <span id="configPathLabel" class="mono">.opencode/opencode.json</span>.</div>
+      </section>
+
+      <div id="error" class="error-banner" hidden></div>
+
+      <section class="kpis" aria-label="Resumen del banco">
+        <div class="kpi"><span class="kpi-label">Skills activas</span><strong id="kpiActive">0/0</strong><span id="kpiActiveSub" class="kpi-sub">—</span></div>
+        <div id="kpiTokensCard" class="kpi"><span class="kpi-label">Tokens/sesión</span><strong id="kpiTokens">~0</strong><span id="kpiTokensSub" class="kpi-sub">—</span></div>
+        <div class="kpi"><span class="kpi-label">Ahorro estimado</span><strong id="kpiSavings">~0</strong><span id="kpiSavingsSub" class="kpi-sub">—</span></div>
+        <div class="kpi"><span class="kpi-label">Paquetes</span><strong id="kpiPackages">0</strong><span id="kpiPackagesSub" class="kpi-sub">—</span></div>
+      </section>
+
+      <div class="mobile-actions">
+        <button id="mobileFiltersBtn" class="btn small" type="button">Filtros</button>
+        <button id="mobileDetailBtn" class="btn small" type="button">Detalle</button>
+      </div>
+
+      <main class="main-grid">
+        <aside id="sidebar" class="sidebar" aria-label="Filtros y paquetes">
+          <div class="sidebar-head"><span>Explorar</span><button id="closeSidebar" class="close-btn" type="button" aria-label="Cerrar filtros">✕</button></div>
+          <input id="search" class="text-input" type="search" placeholder="Buscar skill..." spellcheck="false" aria-label="Buscar skill" style="width: 100%" />
+          <div class="filter-group">
+            <div class="section-label">Estado</div>
+            <div id="stateFilters" class="chips"></div>
+          </div>
+          <div class="filter-group">
+            <div class="section-label">Categoría</div>
+            <div id="categoryFilters" class="chips"></div>
+          </div>
+          <div class="filter-group">
+            <label class="section-label" for="sortSelect">Ordenar por</label>
+            <select id="sortSelect" class="text-input" aria-label="Ordenar skills">
+              <option value="name">Nombre (A–Z)</option>
+              <option value="tokens">Tokens (mayor a menor)</option>
+              <option value="active">Activadas primero</option>
+            </select>
+          </div>
+          <div class="filter-group" style="flex: 1 1 auto; min-height: 0">
+            <div class="section-label"><span>Paquetes</span><span id="packageCount" class="muted" style="font-weight: 400"></span></div>
+            <div id="packages" class="packages"></div>
+            <div class="hint" style="margin-top: 4px">Aplicar reemplaza las activas · + suma.</div>
+          </div>
+        </aside>
+
+        <section class="content" aria-label="Lista de skills">
+          <div class="content-toolbar">
+            <div><h2>Skills</h2><span id="resultCount" class="result-count"></span></div>
+            <div class="bulk-actions">
+              <button id="activateVisible" class="btn small" type="button" title="Activa todas las skills visibles con los filtros actuales">Activar visibles</button>
+              <button id="deactivateVisible" class="btn small" type="button" title="Desactiva todas las skills visibles con los filtros actuales">Desactivar visibles</button>
+              <button id="deactivateAll" class="btn small danger" type="button" title="Deja el proyecto sin skills activas">Desactivar todas</button>
+              <button id="undoBtn" class="btn small" type="button" hidden title="Restaura la activación anterior">Deshacer</button>
+            </div>
+          </div>
+          <div id="list" class="skill-list" role="listbox" aria-label="Skills del banco"></div>
+        </section>
+
+        <aside id="detail" class="detail" aria-label="Detalle de la skill">
+          <div class="detail-head"><span>Detalle</span><button id="closeDetail" class="close-btn" type="button" aria-label="Cerrar detalle">✕</button></div>
+          <div id="detailBody" class="detail-body"></div>
+        </aside>
+      </main>
+
+      <div id="toast" class="toast" role="status" hidden></div>
+    </div>
+    <script src="main.js"></script>
+  </body>
+</html>
