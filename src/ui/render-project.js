@@ -160,7 +160,7 @@ export function renderProject(app) {
     details.className = "proj-collapse";
     details.open = matched.length <= 4;
     const summary = document.createElement("summary");
-    summary.textContent = `También en tu banco (${matched.length}) · ${matched.length <= 4 ? "toca para contraer" : "toca para ver"}`;
+    summary.textContent = `También en tu banco (${matched.length}) · mostrar/ocultar`;
     details.appendChild(summary);
     const note = document.createElement("div");
     note.className = "proj-note";

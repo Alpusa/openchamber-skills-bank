@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.5.0] - 2026-12-16
+
+- Logo original **Capas / Stack** (`icon.svg`) y marca SVG en el panel; documentación en `docs/brand.md` con nota legal/trademark.
+- Importación atómica: la copia y el catálogo se confirman antes de borrar el origen; rollback con backup si falla `catalog.json`; borrado de origen verificado por checksum.
+- El servicio escanea también rutas locales declaradas en el array `skills` de `.opencode/opencode.json(c)`.
+- Validación de rutas relativas sin proyecto abierto; pausa del refresco de uso durante el diálogo de importación.
+- Retención/uso: rangos de 180 y 365 días disponibles en la UI para el histórico importado.
+- `engines.openchamber` actualizado a `>=2.10.0`; catálogo guarda `licenseFiles`; resumen colapsable de Proyecto con texto estable.
+
 ## [0.4.0] - 2026-12-16
 
 - **Guardar en el banco / Importar desde ruta**: copia o mueve skills externas al banco personal.

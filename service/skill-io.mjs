@@ -61,6 +61,99 @@ export function skillRecord(raw, id, source, displayPath) {
   };
 }
 
+function scanSourceDirectory(sourceDir, sourceRel, map, unreadable) {
+  if (!fs.existsSync(sourceDir)) return false;
+  let entries;
+  try {
+    entries = fs.readdirSync(sourceDir, { withFileTypes: true });
+  } catch {
+    unreadable.push({ source: sourceRel, reason: "sin acceso o ruta no encontrada" });
+    return false;
+  }
+  entries.sort((a, b) => a.name.localeCompare(b.name));
+  for (const entry of entries) {
+    if (!entry || entry.name.startsWith(".") || entry.name === "node_modules") continue;
+    const fullPath = path.join(sourceDir, entry.name);
+    let isDirectory = entry.isDirectory();
+    let isFile = entry.isFile();
+    try {
+      const stat = fs.statSync(fullPath);
+      isDirectory = stat.isDirectory();
+      isFile = stat.isFile();
+    } catch {
+      continue;
+    }
+    if (isDirectory) {
+      const skillFile = path.join(fullPath, "SKILL.md");
+      try {
+        const raw = fs.readFileSync(skillFile, "utf8");
+        map.set(entry.name, skillRecord(raw, entry.name, sourceRel, `${sourceRel}/${entry.name}/SKILL.md`));
+      } catch {
+        /* directorio sin SKILL.md o no legible */
+      }
+    } else if (isFile && entry.name.toLowerCase().endsWith(".md") && entry.name.toLowerCase() !== "skill.md") {
+      try {
+        const raw = fs.readFileSync(fullPath, "utf8");
+        const id = entry.name.replace(/\.md$/i, "");
+        map.set(id, skillRecord(raw, id, sourceRel, `${sourceRel}/${entry.name}`));
+      } catch {
+        /* archivo no legible */
+      }
+    }
+  }
+  return true;
+}
+
+function extractConfiguredSkillSources(root) {
+  const candidates = [path.join(root, ".opencode", "opencode.jsonc"), path.join(root, ".opencode", "opencode.json")];
+  const file = candidates.find((candidate) => fs.existsSync(candidate));
+  if (!file) return [];
+  let text;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch {
+    return [];
+  }
+  const keyMatch = /"skills"\s*:\s*\[/.exec(text);
+  if (!keyMatch) return [];
+  let index = keyMatch.index + keyMatch[0].length;
+  let depth = 1;
+  let inString = false;
+  let escaped = false;
+  let end = -1;
+  for (; index < text.length; index++) {
+    const ch = text[index];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === "[") depth++;
+    else if (ch === "]") {
+      depth--;
+      if (depth === 0) {
+        end = index;
+        break;
+      }
+    }
+  }
+  if (end < 0) return [];
+  const content = text.slice(keyMatch.index + keyMatch[0].length, end);
+  const values = [];
+  const stringRe = /"((?:\\.|[^"\\])*)"/g;
+  let match;
+  while ((match = stringRe.exec(content))) {
+    try {
+      values.push(JSON.parse(`"${match[1]}"`));
+    } catch {
+      /* string inválido */
+    }
+  }
+  return values;
+}
+
 export function scanProjectSkills(directory) {
   const map = new Map();
   const unreadable = [];
@@ -68,48 +161,29 @@ export function scanProjectSkills(directory) {
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
     throw new Error(`No existe el directorio del proyecto: ${directory}`);
   }
+  const scannedDirs = new Set();
   for (const sourceRel of PROJECT_SOURCES) {
     const sourceDir = path.join(root, sourceRel);
-    if (!fs.existsSync(sourceDir)) continue;
-    let entries;
-    try {
-      entries = fs.readdirSync(sourceDir, { withFileTypes: true });
-    } catch {
-      unreadable.push({ source: sourceRel, reason: "sin acceso o ruta no encontrada" });
-      continue;
-    }
-    entries.sort((a, b) => a.name.localeCompare(b.name));
-    for (const entry of entries) {
-      if (!entry || entry.name.startsWith(".") || entry.name === "node_modules") continue;
-      const fullPath = path.join(sourceDir, entry.name);
-      let isDirectory = entry.isDirectory();
-      let isFile = entry.isFile();
-      try {
-        const stat = fs.statSync(fullPath);
-        isDirectory = stat.isDirectory();
-        isFile = stat.isFile();
-      } catch {
-        continue;
-      }
-      if (isDirectory) {
-        const skillFile = path.join(fullPath, "SKILL.md");
-        try {
-          const raw = fs.readFileSync(skillFile, "utf8");
-          map.set(entry.name, skillRecord(raw, entry.name, sourceRel, `${sourceRel}/${entry.name}/SKILL.md`));
-        } catch {
-          /* directorio sin SKILL.md o no legible */
-        }
-      } else if (isFile && entry.name.toLowerCase().endsWith(".md") && entry.name.toLowerCase() !== "skill.md") {
-        try {
-          const raw = fs.readFileSync(fullPath, "utf8");
-          const id = entry.name.replace(/\.md$/i, "");
-          map.set(id, skillRecord(raw, id, sourceRel, `${sourceRel}/${entry.name}`));
-        } catch {
-          /* archivo no legible */
-        }
-      }
+    if (scanSourceDirectory(sourceDir, sourceRel, map, unreadable)) {
+      scannedDirs.add(path.resolve(sourceDir));
     }
   }
+
+  for (const raw of extractConfiguredSkillSources(root)) {
+    if (typeof raw !== "string" || !raw.trim()) continue;
+    const normalized = raw.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+    if (!normalized || /^https?:\/\//i.test(normalized)) continue;
+    if (normalized.endsWith("/opencode-skills/skills") || normalized === "opencode-skills/skills") continue;
+    let sourceDir;
+    if (normalized.startsWith("~/") || normalized.startsWith("~\\")) sourceDir = path.join(expandHome("~"), normalized.slice(2));
+    else if (path.isAbsolute(normalized)) sourceDir = path.resolve(normalized);
+    else sourceDir = path.resolve(root, normalized.replace(/^\.\//, ""));
+    const resolved = path.resolve(sourceDir);
+    if (scannedDirs.has(resolved)) continue;
+    if (scanSourceDirectory(sourceDir, normalized, map, unreadable)) scannedDirs.add(resolved);
+    else unreadable.push({ source: raw, reason: "sin acceso o ruta no encontrada" });
+  }
+
   return {
     skills: [...map.values()].sort((a, b) => a.id.localeCompare(b.id)),
     unreadable,
@@ -123,7 +197,9 @@ export function resolveSkillSource(directory, sourcePath) {
   let candidate;
   if (path.isAbsolute(expanded)) candidate = expanded;
   else if (path.isAbsolute(directory || "")) candidate = path.resolve(directory, expanded);
-  else candidate = path.resolve(expanded);
+  else {
+    throw new Error("Sin proyecto abierto indica una ruta absoluta o que empiece por ~/.");
+  }
   if (!fs.existsSync(candidate)) throw new Error(`No existe la ruta: ${candidate}`);
   const lstat = fs.lstatSync(candidate);
   const isLink = lstat.isSymbolicLink();
@@ -360,19 +436,14 @@ export function importSkillToBank({
     throw error;
   }
 
-  let removedSource = false;
-  if (mode === "move") {
-    if (src.flatFile) fs.unlinkSync(src.flatFile);
-    else fs.rmSync(src.sourceDir, { recursive: true, force: true });
-    removedSource = true;
-  }
-
+  const removedSource = false;
   return {
     ok: true,
     id: preview.id,
     name: preview.name,
     description: preview.description,
     mode,
+    pendingMove: mode === "move",
     targetPath: targetDir,
     backupPath,
     removedSource,
@@ -385,4 +456,50 @@ export function importSkillToBank({
     sourceDir: preview.sourceDir,
     overwritten: Boolean(backupPath) || overwrite,
   };
+}
+
+export function removeSkillSource({ directory = null, sourcePath, bankPath, expectedChecksum = null }) {
+  const src = resolveSkillSource(directory, sourcePath);
+  const bankRoot = path.resolve(expandHome(bankPath || "~/Documents/opencode-skills"));
+  if (fs.existsSync(bankRoot) && isInside(bankRoot, src.sourceDir)) {
+    throw new Error("El origen está dentro del banco; no se elimina.");
+  }
+  let realSource;
+  try {
+    realSource = normalizePathCase(fs.realpathSync(src.sourceDir));
+  } catch {
+    throw new Error("No se pudo verificar la ruta real del origen; no se elimina.");
+  }
+  if (src.isLink || realSource !== normalizePathCase(src.sourceDir)) {
+    throw new Error("El origen es o pasa por un enlace/junction; no se elimina automáticamente.");
+  }
+  const rootPath = path.parse(src.sourceDir).root;
+  if (normalizePathCase(src.sourceDir) === normalizePathCase(rootPath)) {
+    throw new Error("No se puede eliminar una raíz de disco.");
+  }
+  const current = treeSignature(src.flatFile ? null : src.sourceDir, src.flatFile);
+  if (expectedChecksum && current.checksum !== expectedChecksum) {
+    throw new Error("El origen cambió después de la copia; no se eliminó. Revísalo y vuelve a importar si procede.");
+  }
+  if (src.flatFile) fs.unlinkSync(src.flatFile);
+  else fs.rmSync(src.sourceDir, { recursive: true, force: true });
+  return { ok: true, removedSource: true, checksum: current.checksum };
+}
+
+export function rollbackImportedSkill({ bankPath, id, backupPath = null }) {
+  if (!SKILL_ID_PATTERN.test(String(id || ""))) throw new Error("ID de skill inválido para rollback.");
+  const bankRoot = path.resolve(expandHome(bankPath || "~/Documents/opencode-skills"));
+  const targetDir = path.join(bankRoot, "skills", id);
+  if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true });
+  let restored = false;
+  if (backupPath) {
+    const backupsRoot = path.join(bankRoot, ".backups");
+    const resolvedBackup = path.resolve(expandHome(backupPath));
+    if (!isInside(backupsRoot, resolvedBackup)) throw new Error("Ruta de backup inválida.");
+    if (fs.existsSync(resolvedBackup)) {
+      fs.cpSync(resolvedBackup, targetDir, { recursive: true, force: true });
+      restored = true;
+    }
+  }
+  return { ok: true, restored, targetPath: targetDir };
 }

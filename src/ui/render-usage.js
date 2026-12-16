@@ -46,7 +46,7 @@ export function renderUsage(app) {
   period.className = "text-input";
   period.dataset.focusKey = "usage-period";
   period.setAttribute("aria-label", "Periodo de uso");
-  for (const days of [7, 30, 90]) {
+  for (const days of [7, 30, 90, 180, 365]) {
     const opt = document.createElement("option");
     opt.value = String(days);
     opt.textContent = `Últimos ${days} días`;

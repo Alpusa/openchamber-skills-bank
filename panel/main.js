@@ -10938,6 +10938,21 @@ ${description}`),
       overwrite: Boolean(overwrite)
     });
   }
+  async function finalizeSkillMoveViaService(host2, { directory, sourcePath, bankPath, expectedChecksum }) {
+    return postService(host2, "/finalize-skill-move", {
+      directory: directory || null,
+      sourcePath,
+      bankPath,
+      expectedChecksum: expectedChecksum || null
+    });
+  }
+  async function rollbackImportedSkillViaService(host2, { bankPath, id, backupPath }) {
+    return postService(host2, "/rollback-skill-import", {
+      bankPath,
+      id,
+      backupPath: backupPath || null
+    });
+  }
   async function registerImportedSkill(host2, bankPath, result) {
     const catalogPath = `${bankPath}/catalog.json`;
     let text = '{\n  "skills": {}\n}\n';
@@ -10966,7 +10981,8 @@ ${description}`),
       importedFrom: result.sourceDir || result.sourceInput || "",
       importedAt: now,
       importMode: result.mode,
-      checksum: result.checksum || ""
+      checksum: result.checksum || "",
+      licenseFiles: Array.isArray(result.licenseFiles) ? result.licenseFiles : []
     };
     const options = { formattingOptions: { insertSpaces: true, tabSize: 2, eol: "\n" } };
     let nextText = baseText;
@@ -11918,7 +11934,7 @@ ${description}`),
       details.className = "proj-collapse";
       details.open = matched.length <= 4;
       const summary = document.createElement("summary");
-      summary.textContent = `Tambi\xE9n en tu banco (${matched.length}) \xB7 ${matched.length <= 4 ? "toca para contraer" : "toca para ver"}`;
+      summary.textContent = `Tambi\xE9n en tu banco (${matched.length}) \xB7 mostrar/ocultar`;
       details.appendChild(summary);
       const note = document.createElement("div");
       note.className = "proj-note";
@@ -12011,7 +12027,7 @@ ${description}`),
     period.className = "text-input";
     period.dataset.focusKey = "usage-period";
     period.setAttribute("aria-label", "Periodo de uso");
-    for (const days of [7, 30, 90]) {
+    for (const days of [7, 30, 90, 180, 365]) {
       const opt = document.createElement("option");
       opt.value = String(days);
       opt.textContent = `\xDAltimos ${days} d\xEDas`;
@@ -13268,6 +13284,13 @@ Resumen/descripcion: ${skill.description}`;
       els.importConfirmBtn.disabled = true;
       return null;
     }
+    const looksAbsolute = /^(?:[A-Za-z]:[\\/]|\\\\|\/|~[\\/])/.test(sourcePath);
+    if (!state.directory && !looksAbsolute) {
+      showImportError(app, "Sin proyecto abierto indica una ruta absoluta o que empiece por ~/ (no se pueden resolver rutas relativas).");
+      els.importSource.focus();
+      els.importConfirmBtn.disabled = true;
+      return null;
+    }
     state.importBusy = true;
     els.importInspectBtn.disabled = true;
     els.importConfirmBtn.disabled = true;
@@ -13354,7 +13377,36 @@ Se guardar\xE1 una copia de seguridad en .backups antes de reemplazarla y no se 
         });
       }
       if (!result.ok) throw new Error(result.error || "No se pudo importar la skill al banco.");
-      await registerImportedSkill(host, state.bankPath, result);
+      try {
+        await registerImportedSkill(host, state.bankPath, result);
+      } catch (catalogError) {
+        try {
+          await rollbackImportedSkillViaService(host, {
+            bankPath: state.bankPath,
+            id: result.id,
+            backupPath: result.backupPath || null
+          });
+        } catch {
+        }
+        throw new Error(
+          `No se pudo registrar la skill en catalog.json; se revirti\xF3 la copia en el banco: ${errorText2(catalogError)}`
+        );
+      }
+      let moveWarning = "";
+      if (mode === "move") {
+        try {
+          const removed = await finalizeSkillMoveViaService(host, {
+            directory: state.directory,
+            sourcePath,
+            bankPath: state.bankPath,
+            expectedChecksum: result.checksum
+          });
+          if (!removed.ok) throw new Error(removed.error || "No se pudo quitar el origen.");
+          result.removedSource = true;
+        } catch (removeError) {
+          moveWarning = ` La skill qued\xF3 en el banco, pero no se pudo quitar el origen: ${errorText2(removeError)}`;
+        }
+      }
       els.importDialog.close();
       await loadAll();
       if (wasActive && state.directory && state.skills.some((skill) => skill.id === result.id) && !state.active.has(result.id)) {
@@ -13365,8 +13417,9 @@ Se guardar\xE1 una copia de seguridad en .backups antes de reemplazarla y no se 
       renderAll(app);
       showToast(
         app,
-        `Skill \xAB${result.id}\xBB ${mode === "move" ? "movida" : "copiada"} al banco${result.backupPath ? " (con backup de la versi\xF3n anterior)" : ""}.`,
-        "success"
+        moveWarning ? `Skill \xAB${result.id}\xBB copiada al banco.${moveWarning}` : `Skill \xAB${result.id}\xBB ${mode === "move" ? "movida" : "copiada"} al banco${result.backupPath ? " (con backup de la versi\xF3n anterior)" : ""}.`,
+        moveWarning ? "info" : "success",
+        moveWarning ? { duration: 9e3 } : void 0
       );
     } catch (error) {
       showImportError(app, errorText2(error));
@@ -13543,7 +13596,7 @@ Se guardar\xE1 una copia de seguridad en .backups antes de reemplazarla y no se 
           if (typeof saved.categoryFilter === "string") state.categoryFilter = saved.categoryFilter;
           if (["name", "tokens", "active"].includes(saved.sort)) state.sort = saved.sort;
           if (typeof saved.selectedId === "string" || saved.selectedId === null) state.selectedId = saved.selectedId;
-          if ([7, 30, 90].includes(Number(saved.usageRange))) state.usageRange = Number(saved.usageRange);
+          if ([7, 30, 90, 180, 365].includes(Number(saved.usageRange))) state.usageRange = Number(saved.usageRange);
           if (["project", "all"].includes(saved.usageScope)) state.usageScope = saved.usageScope;
           els.search.value = state.query;
         }
@@ -13577,7 +13630,7 @@ Se guardar\xE1 una copia de seguridad en .backups antes de reemplazarla y no se 
     }
   });
   setInterval(async () => {
-    if (document.hidden || els.usagePane.hidden || state.usageLoading || state.importing || state.loading || state.saving || els.confirmDialog.open)
+    if (document.hidden || els.usagePane.hidden || state.usageLoading || state.importing || state.loading || state.saving || els.confirmDialog.open || els.importDialog.open)
       return;
     const previousCount = state.usageEvents.length;
     const previousLast = state.usageEvents.length ? state.usageEvents[state.usageEvents.length - 1].ts : "";

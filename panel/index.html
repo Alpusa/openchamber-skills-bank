@@ -71,7 +71,7 @@
       #app { height: 100%; max-width: 1440px; margin-inline: auto; display: flex; flex-direction: column; min-height: 0; gap: var(--s-3); padding: var(--s-4); }
       .topbar { position: relative; display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); min-height: 44px; }
       .brand { display: flex; align-items: center; gap: var(--s-3); min-width: 0; flex: 1 1 auto; }
-      .brand-mark { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--sb-accent); color: var(--sb-accent-fg); font-weight: 700; font-size: var(--fs-xs); flex: 0 0 auto; }
+      .brand-mark { width: 30px; height: 30px; flex: 0 0 auto; display: block; border-radius: 8px; }
       h1 { font-size: var(--fs-md); margin: 0; line-height: 1.15; font-weight: 650; }
       .project-line { font-size: var(--fs-xs); color: var(--sb-muted); max-width: min(60ch, 100%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .topbar-actions { display: flex; gap: var(--s-2); align-items: center; flex: 0 0 auto; }
@@ -372,7 +372,19 @@
     <div id="app">
       <header class="topbar">
         <div class="brand">
-          <div class="brand-mark" aria-hidden="true">SB</div>
+          <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true">
+            <defs>
+              <linearGradient id="brand-bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+                <stop offset="0" stop-color="#3155F5"/>
+                <stop offset="1" stop-color="#6D5DFB"/>
+              </linearGradient>
+            </defs>
+            <rect width="64" height="64" rx="16" fill="url(#brand-bg)"/>
+            <rect x="14" y="15" width="31" height="10" rx="5" fill="#ffffff"/>
+            <rect x="19" y="27" width="31" height="10" rx="5" fill="#ffffff" fill-opacity=".88"/>
+            <rect x="14" y="39" width="31" height="10" rx="5" fill="#ffffff" fill-opacity=".74"/>
+            <circle cx="48" cy="17" r="4.5" fill="#34D399"/>
+          </svg>
           <div style="min-width:0">
             <h1>Skills Bank</h1>
             <div id="project" class="project-line" title="">Sin proyecto abierto</div>

@@ -13,6 +13,8 @@ import {
   inspectSkillViaService,
   importSkillViaService,
   registerImportedSkill,
+  finalizeSkillMoveViaService,
+  rollbackImportedSkillViaService,
 } from "./application/import-service.js";
 import {
   readUsageEvents,
@@ -704,6 +706,13 @@ async function inspectImportPreview() {
     els.importConfirmBtn.disabled = true;
     return null;
   }
+  const looksAbsolute = /^(?:[A-Za-z]:[\\/]|\\\\|\/|~[\\/])/.test(sourcePath);
+  if (!state.directory && !looksAbsolute) {
+    showImportError(app, "Sin proyecto abierto indica una ruta absoluta o que empiece por ~/ (no se pueden resolver rutas relativas).");
+    els.importSource.focus();
+    els.importConfirmBtn.disabled = true;
+    return null;
+  }
   state.importBusy = true;
   els.importInspectBtn.disabled = true;
   els.importConfirmBtn.disabled = true;
@@ -749,6 +758,7 @@ async function importSkillFromBank() {
         ? state.active.has(preview.id)
         : true
       : false;
+
   const actionLabel = preview.targetExists ? "Reemplazar" : mode === "move" ? "Mover al banco" : "Importar al banco";
   const lines = [
     `Origen: ${preview.sourceDir || sourcePath}`,
@@ -797,7 +807,37 @@ async function importSkillFromBank() {
       });
     }
     if (!result.ok) throw new Error(result.error || "No se pudo importar la skill al banco.");
-    await registerImportedSkill(host, state.bankPath, result);
+    try {
+      await registerImportedSkill(host, state.bankPath, result);
+    } catch (catalogError) {
+      try {
+        await rollbackImportedSkillViaService(host, {
+          bankPath: state.bankPath,
+          id: result.id,
+          backupPath: result.backupPath || null,
+        });
+      } catch {
+        /* rollback best-effort */
+      }
+      throw new Error(
+        `No se pudo registrar la skill en catalog.json; se revirtió la copia en el banco: ${errorText(catalogError)}`,
+      );
+    }
+    let moveWarning = "";
+    if (mode === "move") {
+      try {
+        const removed = await finalizeSkillMoveViaService(host, {
+          directory: state.directory,
+          sourcePath,
+          bankPath: state.bankPath,
+          expectedChecksum: result.checksum,
+        });
+        if (!removed.ok) throw new Error(removed.error || "No se pudo quitar el origen.");
+        result.removedSource = true;
+      } catch (removeError) {
+        moveWarning = ` La skill quedó en el banco, pero no se pudo quitar el origen: ${errorText(removeError)}`;
+      }
+    }
     els.importDialog.close();
     await loadAll();
     if (wasActive && state.directory && state.skills.some((skill) => skill.id === result.id) && !state.active.has(result.id)) {
@@ -808,8 +848,11 @@ async function importSkillFromBank() {
     renderAll(app);
     showToast(
       app,
-      `Skill «${result.id}» ${mode === "move" ? "movida" : "copiada"} al banco${result.backupPath ? " (con backup de la versión anterior)" : ""}.`,
-      "success",
+      moveWarning
+        ? `Skill «${result.id}» copiada al banco.${moveWarning}`
+        : `Skill «${result.id}» ${mode === "move" ? "movida" : "copiada"} al banco${result.backupPath ? " (con backup de la versión anterior)" : ""}.`,
+      moveWarning ? "info" : "success",
+      moveWarning ? { duration: 9000 } : undefined,
     );
   } catch (error) {
     showImportError(app, errorText(error));
@@ -995,7 +1038,7 @@ async function init() {
         if (typeof saved.categoryFilter === "string") state.categoryFilter = saved.categoryFilter;
         if (["name", "tokens", "active"].includes(saved.sort)) state.sort = saved.sort;
         if (typeof saved.selectedId === "string" || saved.selectedId === null) state.selectedId = saved.selectedId;
-        if ([7, 30, 90].includes(Number(saved.usageRange))) state.usageRange = Number(saved.usageRange);
+        if ([7, 30, 90, 180, 365].includes(Number(saved.usageRange))) state.usageRange = Number(saved.usageRange);
         if (["project", "all"].includes(saved.usageScope)) state.usageScope = saved.usageScope;
         els.search.value = state.query;
       }
@@ -1039,7 +1082,8 @@ setInterval(async () => {
     state.importing ||
     state.loading ||
     state.saving ||
-    els.confirmDialog.open
+    els.confirmDialog.open ||
+    els.importDialog.open
   )
     return;
   const previousCount = state.usageEvents.length;

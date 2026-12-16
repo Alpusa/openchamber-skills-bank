@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Skills Bank">
+  <title>Skills Bank</title>
+  <defs>
+    <linearGradient id="sb-bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3155F5"/>
+      <stop offset="1" stop-color="#6D5DFB"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#sb-bg)"/>
+  <rect x="14" y="15" width="31" height="10" rx="5" fill="#ffffff"/>
+  <rect x="19" y="27" width="31" height="10" rx="5" fill="#ffffff" fill-opacity=".88"/>
+  <rect x="14" y="39" width="31" height="10" rx="5" fill="#ffffff" fill-opacity=".74"/>
+  <circle cx="48" cy="17" r="4.5" fill="#34D399"/>
+</svg>

@@ -1,6 +1,12 @@
 import http from "node:http";
 import { defaultDbPath, expandHome, runBackfill } from "../scripts/backfill-core.mjs";
-import { importSkillToBank, inspectSkillImport, scanProjectSkills } from "./skill-io.mjs";
+import {
+  importSkillToBank,
+  inspectSkillImport,
+  removeSkillSource,
+  rollbackImportedSkill,
+  scanProjectSkills,
+} from "./skill-io.mjs";
 
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.OPENCHAMBER_SERVICE_PORT || 0);
@@ -97,6 +103,45 @@ const server = http.createServer(async (req, res) => {
           backup: payload.backup !== false,
         });
         return json(res, result.ok ? 200 : 409, result);
+      } catch (error) {
+        return json(res, 400, { ok: false, error: error?.message || String(error) });
+      }
+    }
+
+    if (req.method === "POST" && url.pathname === "/finalize-skill-move") {
+      let payload;
+      try {
+        payload = await readJsonBody(req);
+      } catch {
+        return json(res, 400, { ok: false, error: "JSON inválido" });
+      }
+      try {
+        const result = removeSkillSource({
+          directory: payload.directory || null,
+          sourcePath: payload.sourcePath,
+          bankPath: expandHome(payload.bankPath || "~/Documents/opencode-skills"),
+          expectedChecksum: payload.expectedChecksum || null,
+        });
+        return json(res, 200, result);
+      } catch (error) {
+        return json(res, 400, { ok: false, error: error?.message || String(error) });
+      }
+    }
+
+    if (req.method === "POST" && url.pathname === "/rollback-skill-import") {
+      let payload;
+      try {
+        payload = await readJsonBody(req);
+      } catch {
+        return json(res, 400, { ok: false, error: "JSON inválido" });
+      }
+      try {
+        const result = rollbackImportedSkill({
+          bankPath: expandHome(payload.bankPath || "~/Documents/opencode-skills"),
+          id: payload.id,
+          backupPath: payload.backupPath || null,
+        });
+        return json(res, 200, result);
       } catch (error) {
         return json(res, 400, { ok: false, error: error?.message || String(error) });
       }

@@ -45,6 +45,23 @@ export async function importSkillViaService(
   });
 }
 
+export async function finalizeSkillMoveViaService(host, { directory, sourcePath, bankPath, expectedChecksum }) {
+  return postService(host, "/finalize-skill-move", {
+    directory: directory || null,
+    sourcePath,
+    bankPath,
+    expectedChecksum: expectedChecksum || null,
+  });
+}
+
+export async function rollbackImportedSkillViaService(host, { bankPath, id, backupPath }) {
+  return postService(host, "/rollback-skill-import", {
+    bankPath,
+    id,
+    backupPath: backupPath || null,
+  });
+}
+
 export async function registerImportedSkill(host, bankPath, result) {
   const catalogPath = `${bankPath}/catalog.json`;
   let text = '{\n  "skills": {}\n}\n';
@@ -76,6 +93,7 @@ export async function registerImportedSkill(host, bankPath, result) {
     importedAt: now,
     importMode: result.mode,
     checksum: result.checksum || "",
+    licenseFiles: Array.isArray(result.licenseFiles) ? result.licenseFiles : [],
   };
   const options = { formattingOptions: { insertSpaces: true, tabSize: 2, eol: "\n" } };
   let nextText = baseText;

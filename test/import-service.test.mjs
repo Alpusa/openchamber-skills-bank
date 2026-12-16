@@ -3,7 +3,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { inspectSkillImport, importSkillToBank } from "../service/skill-io.mjs";
+import {
+  inspectSkillImport,
+  importSkillToBank,
+  removeSkillSource,
+  rollbackImportedSkill,
+  scanProjectSkills,
+} from "../service/skill-io.mjs";
 import { registerImportedSkill } from "../src/application/import-service.js";
 
 function write(file, content) {
@@ -93,7 +99,7 @@ test("copy keeps source, registers copied resources, and detects conflicts", () 
   }
 });
 
-test("move copies then removes the project source after verification", () => {
+test("move is two-phase: import copies only, finalize removes source after checksum verification", () => {
   const f = fixture();
   try {
     const result = importSkillToBank({
@@ -103,10 +109,74 @@ test("move copies then removes the project source after verification", () => {
       mode: "move",
     });
     assert.equal(result.ok, true);
-    assert.equal(result.removedSource, true);
+    assert.equal(result.pendingMove, true);
+    assert.equal(result.removedSource, false);
     assert.equal(result.mode, "move");
+    // La copia todavía no borra el origen (la extensión actualiza catálogo antes de finalizar)
+    assert.equal(fs.existsSync(f.source), true);
+    assert.equal(fs.existsSync(path.join(f.bank, "skills", "local-helper", "SKILL.md")), true);
+
+    assert.throws(
+      () =>
+        removeSkillSource({
+          directory: f.project,
+          sourcePath: ".opencode/skills/local-helper",
+          bankPath: f.bank,
+          expectedChecksum: "checksum-distinto",
+        }),
+      /cambió después de la copia/,
+    );
+    assert.equal(fs.existsSync(f.source), true);
+
+    const removed = removeSkillSource({
+      directory: f.project,
+      sourcePath: ".opencode/skills/local-helper",
+      bankPath: f.bank,
+      expectedChecksum: result.checksum,
+    });
+    assert.equal(removed.removedSource, true);
     assert.equal(fs.existsSync(f.source), false);
     assert.equal(fs.existsSync(path.join(f.bank, "skills", "local-helper", "SKILL.md")), true);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("rollback restores the previous skill version after a failed catalog update", () => {
+  const f = fixture();
+  try {
+    importSkillToBank({ directory: f.project, sourcePath: ".opencode/skills/local-helper", bankPath: f.bank, mode: "copy" });
+    write(path.join(f.source, "SKILL.md"), "---\nname: local-helper\ndescription: Versión nueva\nlicense: MIT\n---\nNueva\n");
+    const replaced = importSkillToBank({
+      directory: f.project,
+      sourcePath: ".opencode/skills/local-helper",
+      bankPath: f.bank,
+      mode: "copy",
+      overwrite: true,
+    });
+    assert.equal(replaced.ok, true);
+    assert.ok(replaced.backupPath);
+    const rollback = rollbackImportedSkill({ bankPath: f.bank, id: "local-helper", backupPath: replaced.backupPath });
+    assert.equal(rollback.ok, true);
+    assert.equal(rollback.restored, true);
+    assert.match(fs.readFileSync(path.join(f.bank, "skills", "local-helper", "SKILL.md"), "utf8"), /Ayuda local/);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("scanProjectSkills also scans local paths declared in .opencode/opencode.json skills array", () => {
+  const f = fixture();
+  try {
+    write(path.join(f.project, ".opencode", "opencode.json"), JSON.stringify({ skills: ["./team-skills", "https://example.com/catalog"] }));
+    write(
+      path.join(f.project, "team-skills", "team-one", "SKILL.md"),
+      "---\nname: team-one\ndescription: Skill de equipo\n---\nBody\n",
+    );
+    const result = scanProjectSkills(f.project);
+    const ids = result.skills.map((s) => s.id);
+    assert.ok(ids.includes("local-helper"));
+    assert.ok(ids.includes("team-one"));
   } finally {
     fs.rmSync(f.root, { recursive: true, force: true });
   }

@@ -70,6 +70,7 @@ Campos añadidos por **Importar al banco** (sin borrar los anteriores):
 | `importedAt` | Fecha ISO de importación. |
 | `importMode` | `copy` o `move`. |
 | `checksum` | SHA-256 del árbol de archivos copiados (integridad). |
+| `licenseFiles` | Archivos de licencia/aviso detectados en la raíz de la skill (p. ej. `LICENSE`, `NOTICE`). |
 
 La extensión actualiza `catalog.json` conservando el resto de IDs y claves.
 
@@ -103,7 +104,7 @@ Desde **Proyecto** se puede importar una skill detectada fuera del banco o una r
 
 1. **Revisar**: muestra ID destino, origen, destino, cantidad de archivos, tamaño, licencia detectada y archivos de licencia.
 2. **Solo copiar** (por defecto): copia el árbol completo y verifica su SHA-256; el origen queda intacto.
-3. **Mover y quitar**: copia, verifica integridad y elimina el origen. Se rechaza si el origen es un enlace/junction o si no se puede verificar la ruta real.
+3. **Mover y quitar**: copia, verifica integridad, actualiza `catalog.json` y solo entonces elimina el origen tras comprobar que sigue teniendo el mismo checksum. Si falla el catálogo, se revierte la copia (restaurando el backup si lo había) y no se borra el origen. Se rechaza si el origen es un enlace/junction o si no se puede verificar la ruta real.
 4. Si el ID ya existe en el banco: se pide confirmación y se guarda la versión anterior en `.backups/<id>-<timestamp>/` antes de reemplazar.
 5. La importación se registra en `catalog.json`; `.backups/` queda fuera de `skills/` y nunca se anuncia a OpenCode.
 
