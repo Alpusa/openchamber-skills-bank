@@ -1,0 +1,51 @@
+# ADR-002: UI compacta, contexto automático de proyecto, skills externas y analítica de uso
+
+- **Fecha:** 2026-12-16
+- **Estado:** Aceptado
+- **Relacionado:** ADR-001 (extensión ligera sobre configuración nativa de OpenCode V2)
+
+## Contexto
+
+La primera UI de la extensión escondía paquetes y filtros en el panel compacto, no distinguía skills ya existentes en el proyecto y la configuración `deny *` podía ocultar skills ajenas al banco. Además se quiere medir uso por skill a lo largo del tiempo (cuáles se usan más y en qué momentos) sin depender de datos de conversación.
+
+## Decisiones
+
+### 1. Detección automática del proyecto
+- La extensión deriva el proyecto de `ctx.surface` y `ctx.directory` (`host.onReady`/`onDirectory`).
+- Cambios de proyecto recargan configuración, skills detectadas y consentimiento.
+- Sin proyecto abierto se muestra estado claro y controles deshabilitados.
+
+### 2. Dos layouts adaptados al contexto
+- `ctx.surface === "panel"` o ancho estrecho → **compacto**: resumen de una línea, pestañas `Skills / Paquetes / Proyecto / Uso`, controles visibles y detalle a pantalla completa.
+- Página amplia → **expandido B+**: 3 columnas (paquetes, lista, detalle) + vistas `Proyecto` y `Uso`.
+
+### 3. Reglas de permisos explícitas por ID
+- En vez de `deny *` + allows, se escriben reglas por ID para las skills gestionadas (banco + externas autorizadas): `allow` activas, `deny` inactivas.
+- Se elimina la regla comodín previa de la extensión y se preservan permisos ajenos (`external_directory`, etc.) y reglas `skill` de IDs no gestionados.
+- Migración automática al siguiente guardado sobre configuraciones anteriores.
+
+### 4. Cruce de skills existentes con consentimiento
+- `src/discover.js` escanea `.claude/skills`, `.agents/skills`, `.opencode/skills` y rutas locales del array `skills`.
+- Clasifica: en banco y proyecto, solo en proyecto (externas), y fuentes no legibles.
+- Las externas no se tocan hasta que el usuario pulsa **Permitir gestión**; el consentimiento se guarda por proyecto en `host.storage`.
+- Gestionar solo añade/quita reglas de permiso; no copia ni modifica archivos externos.
+
+### 5. Analítica de uso local
+- **Sin plugin**: la extensión registra invocaciones manuales (botón Invocar) y cambios de activación.
+- **Con plugin OpenCode opcional** (`plugin/index.js`, manifest `opencodePlugin`): hook `ctx.tool.hook("execute.before")` detecta `tool === "skill"` e input `{ id }`, y escribe una línea JSONL en `~/.opencode-skills-bank/usage/events-plugin.jsonl`.
+- La extensión lee ambos JSONL (`events-extension.jsonl` + `events-plugin.jsonl`), deduplica por `callId`, agrega por proyecto/skill/día/hora y aplica retención de 90 días.
+- Se registran solo metadatos (timestamp, proyecto, sesión, ID de skill, trigger); nunca prompts ni contenido. Hay borrado de historial.
+- Métricas: ranking, tokens estimados (`bodyTokens × invocaciones`), heatmap 7×24, tendencia, activas sin uso e inactivas con uso manual.
+
+## Resultados de validación (OpenCode 2.4.6)
+
+- Permisos por ID: con `allow alpha`, `deny beta` y una skill local `local-gamma`, el modelo vio `alpha` y `local-gamma`, no `beta`; `--standalone` confirmó que no se ocultan skills ajenas.
+- Plugin: `execute.before` recibe `tool: "skill"`, `input: { id }`, `sessionID`, `id` (callId), y `ctx.location.project.canonical`; el evento JSONL se escribió correctamente.
+- `npm test`: 12/12 pruebas OK; build esbuild OK; manifiesto/patrones validados con `@openchamber/sdk`.
+
+## Consecuencias
+
+- La extensión requiere nuevos permisos al actualizar: patrón `~/.opencode-skills-bank/**` y **Añadir un plugin a OpenCode**.
+- El plugin corre dentro de OpenCode y solo escribe el archivo de uso; si falla, OpenCode sigue funcionando.
+- Los tokens por skill son estimados (cuerpo × invocaciones), no una atribución exacta del proveedor.
+- Queda como mejora futura añadir servicio local si se necesita captura en tiempo real con el panel cerrado o sincronización entre máquinas.

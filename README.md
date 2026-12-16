@@ -1,17 +1,18 @@
 # OpenChamber Skills Bank
 
-Extensión ligera para OpenChamber que convierte un banco personal de skills en un dashboard de gestión por proyecto, usando la configuración nativa de OpenCode V2 (sin servidor, puerto, token, junctions ni copias de skills).
+Extensión ligera para OpenChamber que convierte un banco personal de skills en un dashboard de gestión por proyecto, usando la configuración nativa de OpenCode V2 (sin servidor, puerto ni copias de skills).
 
 ## Qué hace
 
+- Detecta el **proyecto actual** desde el contexto de OpenChamber y muestra la información de ese proyecto.
+- **Modo compacto** (panel del rail / móvil): resumen de tokens, pestañas `Skills`, `Paquetes`, `Proyecto` y `Uso`, y detalle a pantalla completa.
+- **Modo expandido** (página completa): layout de 3 columnas con paquetes, lista y detalle, más vistas `Proyecto` y `Uso`.
 - Lee un banco local con `skills/*/SKILL.md`, `packages.json` y `catalog.json`.
-- Muestra KPIs: skills activas, tokens estimados por sesión, ahorro frente al banco completo y paquetes.
-- Filtra por estado, categoría, texto y orden (nombre, tokens o activas primero).
-- Permite activar/desactivar skills y aplicar o sumar paquetes por proyecto.
-- Escribe la configuración nativa del proyecto (`.opencode/opencode.json(c)`):
+- KPIs: skills activas, tokens estimados por sesión, ahorro frente al banco completo y paquetes.
+- Activa/desactiva skills y aplica o suma paquetes escribiendo reglas explícitas por ID en `.opencode/opencode.json(c)`:
   - añade la ruta del banco a `skills`;
-  - gestiona las reglas `skill` (`deny *` + `allow` por skill activa);
-  - conserva el resto de claves, comentarios y permisos ajenos.
+  - para cada skill gestionada escribe `allow <id>` (activa) o `deny <id>` (inactiva);
+  - conserva el resto de claves, comentarios, permisos ajenos y reglas de skills no gestionadas.
 - **Invocar bajo demanda**: lee el `SKILL.md` y coloca sus instrucciones en el cuadro de chat sin enviarlas.
 
 ### Activa vs. inactiva
@@ -19,8 +20,23 @@ Extensión ligera para OpenChamber que convierte un banco personal de skills en 
 | Estado | Qué pasa en OpenCode | Costo |
 |---|---|---|
 | Activa | Se anuncia al modelo y puede cargarse automáticamente | `name + description` por sesión |
-| Inactiva | `deny`: oculta al modelo | 0 tokens de sesión |
+| Inactiva | Regla `deny <id>`: oculta al modelo | 0 tokens de sesión |
 | Invocar | Carga manual desde el detalle de la skill | Solo al usarla |
+
+## Cruce de skills existentes (`Proyecto`)
+
+La extensión escanea `.opencode/skills`, `.claude/skills`, `.agents/skills` y las rutas locales del array `skills` de la configuración:
+
+- **En banco y en el proyecto**: las marca como cubiertas por la versión del banco.
+- **Solo en el proyecto (externas)**: aparecen como `Sin gestionar`. No se tocan hasta que el usuario pulsa **Permitir gestión**; el consentimiento se guarda por proyecto.
+- **Gestionadas**: entran en el conteo de tokens, se pueden activar/desactivar y se puede **Dejar de gestionar** (quita sus reglas de permiso, sin tocar archivos).
+
+## Analítica de uso (`Uso`)
+
+- Mide invocaciones por skill, ranking, tokens estimados (`tokens del cuerpo × invocaciones`), tendencia por días, mapa de calor día/hora, skills activas sin uso e inactivas con uso manual.
+- Las **invocaciones manuales** (botón Invocar) se registran siempre.
+- Las **cargas automáticas** del modelo se registran con el plugin incluido (`plugin/index.js`, permiso “Añadir un plugin a OpenCode”): observa la herramienta `skill` y escribe `~/.opencode-skills-bank/usage/events-plugin.jsonl`.
+- Privacidad: solo metadatos locales (timestamp, proyecto, sesión, ID de skill, origen). Nunca prompts ni contenido de conversaciones. Retención 90 días y botón **Borrar historial**.
 
 ## Instalación
 
@@ -28,7 +44,8 @@ Extensión ligera para OpenChamber que convierte un banco personal de skills en 
 2. Pega la ruta de esta carpeta (o una URL Git cuando el repo esté publicado).
 3. Aprueba los permisos:
    - leer/escribir archivos del proyecto abierto (`files`);
-   - leer el banco en `~/Documents/opencode-skills/**` o `~/opencode-skills/**`
+   - leer el banco en `~/Documents/opencode-skills/**` o `~/opencode-skills/**` y el almacén de uso `~/.opencode-skills-bank/**`;
+   - añadir el plugin de OpenCode para registrar uso automático.
 4. Abre el panel **Skills Bank** en el rail o la página completa.
 
 ## Formato del banco
@@ -53,14 +70,15 @@ npm test
 npm run build
 ```
 
-- Fuente: `src/main.js` (UI/estado), `src/bank.js` (lectura del banco), `src/config.js` (JSONC + reglas nativas).
+- Fuente: `src/main.js` (UI/estado), `src/bank.js` (banco), `src/config.js` (JSONC + reglas por ID), `src/discover.js` (skills del proyecto), `src/usage.js` (eventos y agregados), `plugin/index.js` (hook de OpenCode).
 - Salida que se instala: `panel/index.html` y `panel/main.js` (bundle IIFE generado por esbuild).
-- Sin dependencias en tiempo de ejecución fuera de OpenChamber y del bundle.
+- Decisiones: `docs/decisions/ADR-001-...` y `ADR-002-...`.
 
 ## Límites conocidos
 
 - Las skills inactivas no se pueden cargar con `$`/`@skill-id` nativo; se invocan desde el botón **Invocar**.
-- La extensión reemplaza las reglas `skill` del proyecto; conserva las demás.
+- Los tokens de uso son estimados; OpenCode no expone atribución exacta de tokens por skill.
+- La extensión reemplaza las reglas `skill` de los IDs que gestiona; conserva las de IDs ajenos.
 - Para skills que referencian archivos relativos, el agente necesita permiso para leer la carpeta del banco (`external_directory`).
 - Los patrones de filesystem son estáticos en el manifiesto; otras rutas de banco requieren ajustar el manifiesto o añadir un servicio local.
 

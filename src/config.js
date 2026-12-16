@@ -28,15 +28,19 @@ export function parseConfigText(text) {
 
 export function activeFromConfig(config) {
   const rules = Array.isArray(config?.permissions) ? config.permissions : [];
-  const skillRules = rules.filter((rule) => rule && rule.action === "skill");
-  return new Set(
-    skillRules
-      .filter((rule) => rule.effect === "allow" && typeof rule.resource === "string" && rule.resource !== "*")
-      .map((rule) => rule.resource),
-  );
+  const states = new Map();
+  for (const rule of rules) {
+    if (!rule || rule.action !== "skill" || typeof rule.resource !== "string") continue;
+    if (rule.resource === "*") {
+      if (rule.effect === "deny") states.clear();
+      continue;
+    }
+    states.set(rule.resource, rule.effect === "allow");
+  }
+  return new Set([...states.entries()].filter(([, active]) => active).map(([id]) => id));
 }
 
-export function buildNextConfig(config, bankPath, activeIds) {
+export function buildNextConfig(config, bankPath, activeIds, managedIds = activeIds, removeRuleIds = []) {
   const currentSkills = Array.isArray(config.skills) ? config.skills.slice() : [];
   const source = `${bankPath}/skills`;
   const nextSkills = currentSkills.filter((entry) => {
@@ -46,12 +50,21 @@ export function buildNextConfig(config, bankPath, activeIds) {
   });
   nextSkills.push(source);
 
+  const active = new Set(activeIds);
+  const managed = [...new Set(managedIds)].filter((id) => typeof id === "string" && id && id !== "*").sort();
+  const managedSet = new Set(managed);
+  const removeSet = new Set(removeRuleIds);
   const currentPermissions = Array.isArray(config.permissions) ? config.permissions : [];
-  const keptPermissions = currentPermissions.filter((rule) => !(rule && rule.action === "skill"));
+  const keptPermissions = currentPermissions.filter((rule) => {
+    if (!rule || rule.action !== "skill") return true;
+    if (rule.resource === "*") return false;
+    if (managedSet.has(rule.resource)) return false;
+    if (removeSet.has(rule.resource)) return false;
+    return true;
+  });
   const nextPermissions = [
     ...keptPermissions,
-    { action: "skill", resource: "*", effect: "deny" },
-    ...activeIds.map((id) => ({ action: "skill", resource: id, effect: "allow" })),
+    ...managed.map((id) => ({ action: "skill", resource: id, effect: active.has(id) ? "allow" : "deny" })),
   ];
   return { ...config, skills: nextSkills, permissions: nextPermissions };
 }

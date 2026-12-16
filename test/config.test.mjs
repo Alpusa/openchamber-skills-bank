@@ -15,26 +15,55 @@ test("normalizeBankPath accepts supported bank roots and trims slashes", () => {
   assert.throws(() => normalizeBankPath("~/Documents/opencode-skills/../secret"), /Ruta no permitida/);
 });
 
-test("buildNextConfig replaces managed source and skill rules while preserving unrelated settings", () => {
+test("buildNextConfig writes per-ID rules for managed skills and preserves unrelated permissions", () => {
   const config = {
     $schema: "https://opencode.ai/config.json",
     model: "deepseek/deepseek-flash",
     skills: ["./team-skills", "~/old/opencode-skills/skills"],
     permissions: [
       { action: "external_directory", resource: "~/bank/*", effect: "allow" },
-      { action: "skill", resource: "old-skill", effect: "allow" },
+      { action: "skill", resource: "*", effect: "deny" },
+      { action: "skill", resource: "user-owned-skill", effect: "allow" },
+      { action: "skill", resource: "old-managed", effect: "allow" },
     ],
   };
-  const next = buildNextConfig(config, "~/Documents/opencode-skills", ["archify", "movicom"]);
+  const next = buildNextConfig(
+    config,
+    "~/Documents/opencode-skills",
+    ["archify", "external-one"],
+    ["archify", "movicom", "external-one", "old-managed"],
+  );
   assert.deepEqual(next.skills, ["./team-skills", "~/Documents/opencode-skills/skills"]);
   assert.deepEqual(next.permissions, [
     { action: "external_directory", resource: "~/bank/*", effect: "allow" },
-    { action: "skill", resource: "*", effect: "deny" },
+    { action: "skill", resource: "user-owned-skill", effect: "allow" },
     { action: "skill", resource: "archify", effect: "allow" },
-    { action: "skill", resource: "movicom", effect: "allow" },
+    { action: "skill", resource: "external-one", effect: "allow" },
+    { action: "skill", resource: "movicom", effect: "deny" },
+    { action: "skill", resource: "old-managed", effect: "deny" },
   ]);
   assert.equal(next.model, "deepseek/deepseek-flash");
-  assert.deepEqual([...activeFromConfig(next)], ["archify", "movicom"]);
+  const activeIds = activeFromConfig(next);
+  assert.equal(activeIds.has("archify"), true);
+  assert.equal(activeIds.has("external-one"), true);
+  assert.equal(activeIds.has("movicom"), false);
+  assert.equal(activeIds.has("user-owned-skill"), true);
+});
+
+test("buildNextConfig migrates legacy allow-list + deny* config to per-ID rules", () => {
+  const legacy = {
+    skills: ["~/Documents/opencode-skills/skills"],
+    permissions: [
+      { action: "skill", resource: "*", effect: "deny" },
+      { action: "skill", resource: "archify", effect: "allow" },
+    ],
+  };
+  const migrated = buildNextConfig(legacy, "~/Documents/opencode-skills", ["archify"], ["archify", "beta"]);
+  assert.deepEqual(migrated.permissions, [
+    { action: "skill", resource: "archify", effect: "allow" },
+    { action: "skill", resource: "beta", effect: "deny" },
+  ]);
+  assert.ok(!migrated.permissions.some((rule) => rule.resource === "*"));
 });
 
 test("applyConfigEdits keeps comments and unrelated keys, and is idempotent", () => {
@@ -47,7 +76,7 @@ test("applyConfigEdits keeps comments and unrelated keys, and is idempotent", ()
   ]
 }\n`;
   const parsed = parseConfigText(original);
-  const nextConfig = buildNextConfig(parsed, "~/Documents/opencode-skills", ["archify"]);
+  const nextConfig = buildNextConfig(parsed, "~/Documents/opencode-skills", ["archify"], ["archify"]);
   const updated = applyConfigEdits(original, nextConfig);
   assert.match(updated, /comentario importante/);
   assert.match(updated, /"model": "deepseek\/deepseek-flash"/);
@@ -55,10 +84,9 @@ test("applyConfigEdits keeps comments and unrelated keys, and is idempotent", ()
   assert.deepEqual(reparsed.skills, ["~/Documents/opencode-skills/skills"]);
   assert.deepEqual(reparsed.permissions, [
     { action: "external_directory", resource: "~/foo/*", effect: "allow" },
-    { action: "skill", resource: "*", effect: "deny" },
     { action: "skill", resource: "archify", effect: "allow" },
   ]);
-  const second = applyConfigEdits(updated, buildNextConfig(reparsed, "~/Documents/opencode-skills", ["archify"]));
+  const second = applyConfigEdits(updated, buildNextConfig(reparsed, "~/Documents/opencode-skills", ["archify"], ["archify"]));
   assert.deepEqual(parseConfigText(second), reparsed);
 });
 

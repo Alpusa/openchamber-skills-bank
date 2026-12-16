@@ -4084,12 +4084,18 @@ ${GUEST_UI_LOOK_CSS}`;
   }
   function activeFromConfig(config) {
     const rules = Array.isArray(config?.permissions) ? config.permissions : [];
-    const skillRules = rules.filter((rule) => rule && rule.action === "skill");
-    return new Set(
-      skillRules.filter((rule) => rule.effect === "allow" && typeof rule.resource === "string" && rule.resource !== "*").map((rule) => rule.resource)
-    );
+    const states = /* @__PURE__ */ new Map();
+    for (const rule of rules) {
+      if (!rule || rule.action !== "skill" || typeof rule.resource !== "string") continue;
+      if (rule.resource === "*") {
+        if (rule.effect === "deny") states.clear();
+        continue;
+      }
+      states.set(rule.resource, rule.effect === "allow");
+    }
+    return new Set([...states.entries()].filter(([, active2]) => active2).map(([id]) => id));
   }
-  function buildNextConfig(config, bankPath, activeIds) {
+  function buildNextConfig(config, bankPath, activeIds, managedIds = activeIds, removeRuleIds = []) {
     const currentSkills = Array.isArray(config.skills) ? config.skills.slice() : [];
     const source = `${bankPath}/skills`;
     const nextSkills = currentSkills.filter((entry) => {
@@ -4098,12 +4104,21 @@ ${GUEST_UI_LOOK_CSS}`;
       return !entry.replace(/\\/g, "/").endsWith(MANAGED_SKILLS_SUFFIX);
     });
     nextSkills.push(source);
+    const active2 = new Set(activeIds);
+    const managed = [...new Set(managedIds)].filter((id) => typeof id === "string" && id && id !== "*").sort();
+    const managedSet = new Set(managed);
+    const removeSet = new Set(removeRuleIds);
     const currentPermissions = Array.isArray(config.permissions) ? config.permissions : [];
-    const keptPermissions = currentPermissions.filter((rule) => !(rule && rule.action === "skill"));
+    const keptPermissions = currentPermissions.filter((rule) => {
+      if (!rule || rule.action !== "skill") return true;
+      if (rule.resource === "*") return false;
+      if (managedSet.has(rule.resource)) return false;
+      if (removeSet.has(rule.resource)) return false;
+      return true;
+    });
     const nextPermissions = [
       ...keptPermissions,
-      { action: "skill", resource: "*", effect: "deny" },
-      ...activeIds.map((id) => ({ action: "skill", resource: id, effect: "allow" }))
+      ...managed.map((id) => ({ action: "skill", resource: id, effect: active2.has(id) ? "allow" : "deny" }))
     ];
     return { ...config, skills: nextSkills, permissions: nextPermissions };
   }
@@ -10478,6 +10493,243 @@ ${description}`),
     return { skills, packages };
   }
 
+  // src/discover.js
+  var DEFAULT_SOURCES = [".claude/skills", ".agents/skills", ".opencode/skills"];
+  function skillFromContent(raw, id, source, path) {
+    const { fm, body } = splitFrontmatter(raw);
+    const description = typeof fm.description === "string" ? fm.description : "";
+    const name = typeof fm.name === "string" ? fm.name : id;
+    return {
+      id,
+      name,
+      description,
+      descriptionTokens: tokens(`${id}
+${description}`),
+      bodyTokens: tokens(body),
+      source,
+      path,
+      broken: description.length > 1024 || !description,
+      missingDescription: !description
+    };
+  }
+  async function scanSource(host2, sourcePath, sourceLabel, map2) {
+    let entries;
+    try {
+      const result = await host2.listDir(sourcePath);
+      entries = Array.isArray(result?.entries) ? result.entries : [];
+    } catch {
+      return false;
+    }
+    for (const entry of entries) {
+      if (!entry || typeof entry.name !== "string") continue;
+      if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+      if (entry.kind === "directory") {
+        const filePath = `${sourcePath}/${entry.name}/SKILL.md`;
+        try {
+          const { content } = await host2.readFile(filePath);
+          map2.set(entry.name, skillFromContent(content, entry.name, sourceLabel, filePath));
+        } catch {
+        }
+      } else if (entry.kind === "file" && entry.name.toLowerCase().endsWith(".md")) {
+        if (entry.name.toLowerCase() === "skill.md") continue;
+        const id = entry.name.replace(/\.md$/i, "");
+        try {
+          const { content } = await host2.readFile(`${sourcePath}/${entry.name}`);
+          map2.set(id, skillFromContent(content, id, sourceLabel, `${sourcePath}/${entry.name}`));
+        } catch {
+        }
+      }
+    }
+    return true;
+  }
+  async function discoverProjectSkills(host2, { config, bankPath, bankSkillIds }) {
+    const map2 = /* @__PURE__ */ new Map();
+    const unreadable = [];
+    const scanned = /* @__PURE__ */ new Set();
+    const bankSource = `${bankPath}/skills`.replace(/\\/g, "/").replace(/\/+$/, "");
+    for (const sourcePath of DEFAULT_SOURCES) {
+      await scanSource(host2, sourcePath, sourcePath, map2);
+      scanned.add(sourcePath);
+    }
+    const configured = Array.isArray(config?.skills) ? config.skills : [];
+    for (const raw of configured) {
+      if (typeof raw !== "string" || !raw.trim()) continue;
+      const normalized = raw.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+      if (!normalized || /^https?:\/\//i.test(normalized)) continue;
+      if (normalized === bankSource || normalized.endsWith("/opencode-skills/skills")) continue;
+      let sourcePath = normalized;
+      if (sourcePath.startsWith("./")) sourcePath = sourcePath.slice(2);
+      if (scanned.has(sourcePath) || scanned.has(normalized)) continue;
+      const ok = await scanSource(host2, sourcePath, normalized, map2);
+      if (ok) scanned.add(sourcePath);
+      else unreadable.push({ source: raw, reason: "sin acceso o ruta no encontrada" });
+    }
+    const external = [];
+    const matched = [];
+    for (const item of [...map2.values()].sort((a, b) => a.id.localeCompare(b.id))) {
+      if (bankSkillIds.has(item.id)) matched.push({ ...item, bankSkill: true });
+      else external.push(item);
+    }
+    return { external, matched, unreadable };
+  }
+
+  // src/usage.js
+  var USAGE_DIR = "~/.opencode-skills-bank/usage";
+  var PLUGIN_EVENTS_PATH = `${USAGE_DIR}/events-plugin.jsonl`;
+  var EXT_EVENTS_PATH = `${USAGE_DIR}/events-extension.jsonl`;
+  var USAGE_RETENTION_DAYS = 90;
+  var MAX_EXT_EVENTS = 1500;
+  function normalizeProjectPath(value) {
+    return String(value || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  }
+  function sameProject(a, b) {
+    if (!a || !b) return false;
+    return normalizeProjectPath(a) === normalizeProjectPath(b);
+  }
+  function parseEventLines(text) {
+    const result = [];
+    for (const line of String(text || "").split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const event = JSON.parse(trimmed);
+        if (event && typeof event === "object" && typeof event.ts === "string" && typeof event.event === "string") {
+          result.push(event);
+        }
+      } catch {
+      }
+    }
+    return result;
+  }
+  function trimEvents(events, now = Date.now(), retentionDays = USAGE_RETENTION_DAYS, maxEvents = MAX_EXT_EVENTS) {
+    const minTs = now - retentionDays * 24 * 60 * 60 * 1e3;
+    const kept = events.filter((event) => {
+      const ts = Date.parse(event.ts);
+      return Number.isFinite(ts) && ts >= minTs;
+    }).sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
+    return kept.slice(Math.max(0, kept.length - maxEvents));
+  }
+  async function readUsageEvents(host2) {
+    const events = [];
+    const errors = [];
+    for (const path of [EXT_EVENTS_PATH, PLUGIN_EVENTS_PATH]) {
+      try {
+        const { content } = await host2.readFile(path);
+        events.push(...parseEventLines(content));
+      } catch (error) {
+        if (error?.code !== "NOT_FOUND") errors.push(`${path}: ${error?.code || error?.message || error}`);
+      }
+    }
+    return { events: dedupeEvents(events), errors };
+  }
+  function dedupeEvents(events) {
+    const seenCalls = /* @__PURE__ */ new Set();
+    const seenExact = /* @__PURE__ */ new Set();
+    const result = [];
+    for (const event of events) {
+      if (event.event === "skill_loaded" && typeof event.callId === "string" && event.callId) {
+        const key = `${event.callId}|${event.skillId}`;
+        if (seenCalls.has(key)) continue;
+        seenCalls.add(key);
+      } else {
+        const key = `${event.ts}|${event.event}|${event.project || ""}|${event.skillId || ""}|${event.trigger || ""}`;
+        if (seenExact.has(key)) continue;
+        seenExact.add(key);
+      }
+      result.push(event);
+    }
+    return result.sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
+  }
+  async function appendExtensionEvent(host2, event) {
+    let existing = [];
+    try {
+      const { content } = await host2.readFile(EXT_EVENTS_PATH);
+      existing = parseEventLines(content);
+    } catch (error) {
+      if (error?.code !== "NOT_FOUND") throw error;
+    }
+    const kept = trimEvents([...existing, event]);
+    const text = kept.map((item) => JSON.stringify(item)).join("\n") + (kept.length ? "\n" : "");
+    await host2.writeFile(EXT_EVENTS_PATH, text);
+  }
+  async function clearUsageEvents(host2) {
+    await host2.writeFile(EXT_EVENTS_PATH, "");
+    await host2.writeFile(PLUGIN_EVENTS_PATH, "");
+  }
+  function localDayKey(date) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, "0");
+    const d = String(date.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+  function aggregateUsage(events, options = {}) {
+    const { skillsById = {}, project = null, scope = "project", rangeDays = 30, now = Date.now() } = options;
+    const end = new Date(now);
+    const start = now - rangeDays * 24 * 60 * 60 * 1e3;
+    const filterProject = scope === "project" && project;
+    const bySkill = /* @__PURE__ */ new Map();
+    const heatmap = Array.from({ length: 7 }, () => Array(24).fill(0));
+    const trendDays = Math.min(Math.max(1, rangeDays), 30);
+    const dayKeys = [];
+    for (let i = trendDays - 1; i >= 0; i--) {
+      dayKeys.push(localDayKey(new Date(now - i * 24 * 60 * 60 * 1e3)));
+    }
+    const daily = Object.fromEntries(dayKeys.map((key) => [key, 0]));
+    let totalLoads = 0;
+    let autoCount = 0;
+    let manualCount = 0;
+    const projectSet = /* @__PURE__ */ new Set();
+    for (const event of events) {
+      if (event.event !== "skill_loaded" || typeof event.skillId !== "string") continue;
+      const ts = Date.parse(event.ts);
+      if (!Number.isFinite(ts) || ts < start || ts > now + 6e4) continue;
+      if (filterProject && !sameProject(event.project, project)) continue;
+      const date = new Date(ts);
+      const trigger = event.trigger === "manual" ? "manual" : "auto";
+      const skill = skillsById[event.skillId];
+      const bodyTokens = Number(skill?.bodyTokens) || 0;
+      const entry = bySkill.get(event.skillId) || {
+        id: event.skillId,
+        total: 0,
+        auto: 0,
+        manual: 0,
+        lastUsed: 0,
+        estTokens: 0
+      };
+      entry.total += 1;
+      if (trigger === "manual") entry.manual += 1;
+      else entry.auto += 1;
+      entry.lastUsed = Math.max(entry.lastUsed, ts);
+      entry.estTokens = entry.total * bodyTokens;
+      bySkill.set(event.skillId, entry);
+      totalLoads += 1;
+      if (trigger === "manual") manualCount += 1;
+      else autoCount += 1;
+      if (event.project) projectSet.add(event.project);
+      const dayIndex = (date.getDay() + 6) % 7;
+      heatmap[dayIndex][date.getHours()] += 1;
+      const key = localDayKey(date);
+      if (key in daily) daily[key] += 1;
+    }
+    const ranking = [...bySkill.values()].sort((a, b) => b.total - a.total || a.id.localeCompare(b.id));
+    return {
+      rangeDays,
+      scope,
+      project,
+      totalLoads,
+      autoCount,
+      manualCount,
+      ranking,
+      topSkills: ranking.slice(0, 10),
+      bySkill,
+      heatmap,
+      trend: dayKeys.map((key) => ({ day: key, count: daily[key] })),
+      projects: [...projectSet].sort(),
+      generatedAt: now,
+      endDate: end
+    };
+  }
+
   // src/main.js
   var host = connectHost();
   var DEFAULT_BANK = "~/Documents/opencode-skills";
@@ -10495,6 +10747,14 @@ ${description}`),
     helpPanel: document.querySelector("#helpPanel"),
     configPathLabel: document.querySelector("#configPathLabel"),
     error: document.querySelector("#error"),
+    compactSummary: document.querySelector("#compactSummary"),
+    cActive: document.querySelector("#cActive"),
+    cTotal: document.querySelector("#cTotal"),
+    cTokens: document.querySelector("#cTokens"),
+    cBankTotal: document.querySelector("#cBankTotal"),
+    cSavings: document.querySelector("#cSavings"),
+    cMeter: document.querySelector("#cMeter"),
+    kpis: document.querySelector("#kpis"),
     kpiActive: document.querySelector("#kpiActive"),
     kpiActiveSub: document.querySelector("#kpiActiveSub"),
     kpiTokensCard: document.querySelector("#kpiTokensCard"),
@@ -10504,43 +10764,60 @@ ${description}`),
     kpiSavingsSub: document.querySelector("#kpiSavingsSub"),
     kpiPackages: document.querySelector("#kpiPackages"),
     kpiPackagesSub: document.querySelector("#kpiPackagesSub"),
-    mobileFiltersBtn: document.querySelector("#mobileFiltersBtn"),
-    mobileDetailBtn: document.querySelector("#mobileDetailBtn"),
+    compactTabs: document.querySelector("#compactTabs"),
+    expandedTabs: document.querySelector("#expandedTabs"),
+    ctabSkills: document.querySelector("#ctabSkills"),
+    ctabPackages: document.querySelector("#ctabPackages"),
+    ctabProject: document.querySelector("#ctabProject"),
+    etabProject: document.querySelector("#etabProject"),
+    managePane: document.querySelector("#managePane"),
     sidebar: document.querySelector("#sidebar"),
-    closeSidebar: document.querySelector("#closeSidebar"),
-    search: document.querySelector("#search"),
-    stateFilters: document.querySelector("#stateFilters"),
-    categoryFilters: document.querySelector("#categoryFilters"),
-    sortSelect: document.querySelector("#sortSelect"),
     packages: document.querySelector("#packages"),
     packageCount: document.querySelector("#packageCount"),
+    search: document.querySelector("#search"),
+    stateFilters: document.querySelector("#stateFilters"),
+    categorySelect: document.querySelector("#categorySelect"),
+    sortSelect: document.querySelector("#sortSelect"),
     resultCount: document.querySelector("#resultCount"),
     activateVisible: document.querySelector("#activateVisible"),
     deactivateVisible: document.querySelector("#deactivateVisible"),
     deactivateAll: document.querySelector("#deactivateAll"),
     undoBtn: document.querySelector("#undoBtn"),
     list: document.querySelector("#list"),
-    detail: document.querySelector("#detail"),
+    detailPane: document.querySelector("#detailPane"),
     closeDetail: document.querySelector("#closeDetail"),
     detailBody: document.querySelector("#detailBody"),
+    packagesPane: document.querySelector("#packagesPane"),
+    packagesCompact: document.querySelector("#packagesCompact"),
+    projectPane: document.querySelector("#projectPane"),
+    projectContent: document.querySelector("#projectContent"),
+    usagePane: document.querySelector("#usagePane"),
+    usageContent: document.querySelector("#usageContent"),
     toast: document.querySelector("#toast")
   };
   var state = {
     directory: null,
+    surface: "page",
+    layout: "expanded",
     bankPath: DEFAULT_BANK,
     initialized: false,
     uiLoaded: false,
     loading: false,
     saving: false,
     error: "",
+    compactTab: "skills",
+    expandedTab: "manage",
     query: "",
     stateFilter: "all",
     categoryFilter: "all",
     sort: "name",
     selectedId: null,
+    detailOpen: false,
     skills: [],
     packages: {},
     active: /* @__PURE__ */ new Set(),
+    managedExternal: /* @__PURE__ */ new Set(),
+    discovered: { external: [], matched: [], unreadable: [] },
     configPath: ".opencode/opencode.json",
     configText: "",
     config: {},
@@ -10549,14 +10826,35 @@ ${description}`),
     previewContent: "",
     previewLoading: false,
     previewError: "",
+    usageEvents: [],
+    usageErrors: [],
+    usageRange: 30,
+    usageScope: "project",
+    usageLoading: false,
+    clearArmed: false,
     undo: null,
     toastTimer: null
   };
   var uiSaveTimer = null;
+  var clearTimer = null;
   function formatTokens(n) {
     const value = Math.max(0, Number(n) || 0);
     if (value >= 1e3) return `~${(value / 1e3).toFixed(1)}k`;
     return `~${value}`;
+  }
+  function formatLastUsed(ts) {
+    if (!ts) return "nunca";
+    const date = new Date(ts);
+    if (Number.isNaN(date.getTime())) return "\u2014";
+    const diff = Date.now() - ts;
+    const minutes = Math.floor(diff / 6e4);
+    if (minutes < 1) return "hace un momento";
+    if (minutes < 60) return `hace ${minutes} min`;
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) return `hace ${hours} h`;
+    const days = Math.floor(hours / 24);
+    if (days < 30) return `hace ${days} d`;
+    return date.toLocaleDateString();
   }
   function errorText2(error) {
     return error instanceof HostRequestError ? `${error.code}: ${error.message}` : error?.message || String(error);
@@ -10568,20 +10866,51 @@ ${description}`),
     els.toast.hidden = false;
     state.toastTimer = setTimeout(() => {
       els.toast.hidden = true;
-    }, 3600);
+    }, 3800);
+  }
+  function hashString(value) {
+    let hash = 2166136261;
+    for (let i = 0; i < value.length; i++) {
+      hash ^= value.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return (hash >>> 0).toString(16).padStart(8, "0");
+  }
+  function consentKey(directory) {
+    return `consent:${hashString(normalizeProjectPath(directory))}`;
   }
   function saveUiState() {
     if (uiSaveTimer) clearTimeout(uiSaveTimer);
     uiSaveTimer = setTimeout(() => {
       host.storage.set("uiState", {
+        compactTab: state.compactTab,
+        expandedTab: state.expandedTab,
         query: state.query,
         stateFilter: state.stateFilter,
         categoryFilter: state.categoryFilter,
         sort: state.sort,
-        selectedId: state.selectedId
+        selectedId: state.selectedId,
+        usageRange: state.usageRange,
+        usageScope: state.usageScope
       }).catch(() => {
       });
     }, 250);
+  }
+  async function loadConsent(directory) {
+    if (!directory) return /* @__PURE__ */ new Set();
+    try {
+      const saved = await host.storage.get(consentKey(directory));
+      if (Array.isArray(saved)) return new Set(saved.filter((id) => typeof id === "string"));
+    } catch {
+    }
+    return /* @__PURE__ */ new Set();
+  }
+  async function saveConsent(directory, ids) {
+    if (!directory) return;
+    try {
+      await host.storage.set(consentKey(directory), [...ids]);
+    } catch {
+    }
   }
   async function findConfigPath() {
     for (const p of [".opencode/opencode.jsonc", ".opencode/opencode.json"]) {
@@ -10644,10 +10973,22 @@ ${description}`),
   }
   function packageCoverage(name) {
     const pkg = state.packages[name];
-    if (!pkg || !Array.isArray(pkg.skills)) return { active: 0, total: 0 };
+    if (!pkg || !Array.isArray(pkg.skills)) return { active: 0, total: 0, ids: [] };
     const valid = new Set(state.skills.map((s) => s.id));
     const ids = pkg.skills.filter((id) => typeof id === "string" && valid.has(id));
-    return { active: ids.filter((id) => state.active.has(id)).length, total: ids.length };
+    return { active: ids.filter((id) => state.active.has(id)).length, total: ids.length, ids };
+  }
+  async function loadUsageRaw() {
+    state.usageLoading = true;
+    try {
+      const res = await readUsageEvents(host);
+      state.usageEvents = res.events;
+      state.usageErrors = res.errors;
+    } catch (error) {
+      state.usageErrors = [errorText2(error)];
+    } finally {
+      state.usageLoading = false;
+    }
   }
   async function loadAll() {
     if (state.loading) return;
@@ -10677,12 +11018,25 @@ ${description}`),
         state.configText = projectConfig.text;
         state.config = projectConfig.config;
         state.active = activeFromConfig(projectConfig.config);
+        state.managedExternal = await loadConsent(state.directory);
+        try {
+          state.discovered = await discoverProjectSkills(host, {
+            config: projectConfig.config,
+            bankPath: state.bankPath,
+            bankSkillIds: new Set(state.skills.map((s) => s.id))
+          });
+        } catch {
+          state.discovered = { external: [], matched: [], unreadable: [] };
+        }
       } else {
         state.active = /* @__PURE__ */ new Set();
+        state.managedExternal = /* @__PURE__ */ new Set();
+        state.discovered = { external: [], matched: [], unreadable: [] };
         state.configPath = ".opencode/opencode.json";
         state.configText = "";
         state.config = {};
       }
+      await loadUsageRaw();
       if (state.categoryFilter !== "all" && !categories().some(([cat]) => cat === state.categoryFilter)) {
         state.categoryFilter = "all";
       }
@@ -10725,28 +11079,53 @@ ${description}`),
     if (!state.directory) {
       state.error = "Abre un proyecto para activar skills.";
       renderAll();
-      return;
+      return false;
     }
-    if (state.saving) return;
+    if (state.saving) return false;
     state.saving = true;
     state.error = "";
     const previous = new Set(state.active);
+    const previousManaged = new Set(state.managedExternal);
+    const managed = options.managedOverride || state.managedExternal;
     try {
       const projectConfig = await readProjectConfig();
-      const nextConfig = buildNextConfig(projectConfig.config, state.bankPath, [...nextActive]);
+      const bankIds = state.skills.map((s) => s.id);
+      const managedIds = [.../* @__PURE__ */ new Set([...bankIds, ...managed])];
+      const nextConfig = buildNextConfig(
+        projectConfig.config,
+        state.bankPath,
+        [...nextActive],
+        managedIds,
+        options.removeRuleIds || []
+      );
       const nextText = applyConfigEdits(projectConfig.text, nextConfig);
       await host.writeFile(projectConfig.path, nextText);
       state.configPath = projectConfig.path;
       state.configText = nextText;
       state.config = parseConfigText(nextText);
       state.active = activeFromConfig(state.config);
+      if (options.managedOverride) {
+        state.managedExternal = new Set(managed);
+        await saveConsent(state.directory, state.managedExternal);
+      }
       if (options.clearUndo) state.undo = null;
       else state.undo = previous;
       const count = activeSkillList().length;
-      showToast(`Configuraci\xF3n aplicada: ${count} skill${count === 1 ? "" : "s"} activa${count === 1 ? "" : "s"} en ${state.configPath}.`, "success");
+      showToast(`Configuraci\xF3n aplicada: ${count} skill${count === 1 ? "" : "s"} activa${count === 1 ? "" : "s"}.`, "success");
+      void appendExtensionEvent(host, {
+        ts: (/* @__PURE__ */ new Date()).toISOString(),
+        event: "active_changed",
+        project: state.directory,
+        activeIds: [...state.active]
+      }).catch(() => {
+      });
+      return true;
     } catch (error) {
+      state.active = previous;
+      state.managedExternal = previousManaged;
       state.error = errorText2(error);
       showToast(`No se pudo guardar la configuraci\xF3n: ${errorText2(error)}`, "error");
+      return false;
     } finally {
       state.saving = false;
       renderAll();
@@ -10779,9 +11158,38 @@ ${description}`),
     if (!pkg || !Array.isArray(pkg.skills)) return;
     const validIds = new Set(state.skills.map((s) => s.id));
     const ids = pkg.skills.filter((id) => typeof id === "string" && validIds.has(id));
-    const next = mode === "replace" ? new Set(ids) : /* @__PURE__ */ new Set([...state.active, ...ids]);
+    const bankIds = new Set(state.skills.map((s) => s.id));
+    let next;
+    if (mode === "replace") {
+      next = new Set([...state.active].filter((id) => !bankIds.has(id)));
+      for (const id of ids) next.add(id);
+    } else {
+      next = /* @__PURE__ */ new Set([...state.active, ...ids]);
+    }
+    const ok = await persistActive(next);
+    if (ok) showToast(`Paquete "${name}" ${mode === "replace" ? "aplicado" : "sumado"}.`, "success");
+  }
+  async function permitExternal(id) {
+    const nextManaged = new Set(state.managedExternal);
+    nextManaged.add(id);
+    const nextActive = new Set(state.active);
+    nextActive.add(id);
+    const ok = await persistActive(nextActive, { managedOverride: nextManaged });
+    if (ok) showToast(`Gesti\xF3n permitida para "${id}".`, "success");
+  }
+  async function revokeExternal(id) {
+    const nextManaged = new Set(state.managedExternal);
+    nextManaged.delete(id);
+    const nextActive = new Set(state.active);
+    nextActive.delete(id);
+    const ok = await persistActive(nextActive, { managedOverride: nextManaged, removeRuleIds: [id] });
+    if (ok) showToast(`"${id}" ya no es gestionada por Skills Bank.`, "info");
+  }
+  async function toggleExternal(id, checked) {
+    const next = new Set(state.active);
+    if (checked) next.add(id);
+    else next.delete(id);
     await persistActive(next);
-    showToast(`Paquete "${name}" ${mode === "replace" ? "aplicado" : "sumado"}.`, "success");
   }
   async function loadPreview(id) {
     if (state.previewCache.has(id)) {
@@ -10813,16 +11221,20 @@ ${description}`),
     }
     if (state.selectedId === id) renderDetail();
   }
-  function selectSkill(id, openMobile = false) {
+  function selectSkill(id) {
     state.selectedId = id;
+    state.detailOpen = true;
     saveUiState();
-    renderList();
+    renderAll();
     state.previewId = null;
     state.previewContent = "";
     state.previewError = "";
-    renderDetail();
     void loadPreview(id);
-    if (openMobile) els.detail.classList.add("open");
+  }
+  function closeDetail() {
+    state.detailOpen = false;
+    renderVisibility();
+    renderDetail();
   }
   async function invokeSkill(skill) {
     state.error = "";
@@ -10843,7 +11255,19 @@ ${state.bankPath}/skills/${skill.id}/SKILL.md
 Resumen/descripcion: ${skill.description}`;
       }
       await host.compose({ text, mode: "replace" });
+      try {
+        await appendExtensionEvent(host, {
+          ts: (/* @__PURE__ */ new Date()).toISOString(),
+          event: "skill_loaded",
+          project: state.directory,
+          skillId: skill.id,
+          trigger: "manual"
+        });
+        await loadUsageRaw();
+      } catch {
+      }
       showToast(`Invocaci\xF3n de "${skill.id}" colocada en el chat. Pulsa enviar para aplicarla.`, "success");
+      renderAll();
     } catch (error) {
       state.error = errorText2(error);
       showToast(`No se pudo invocar: ${errorText2(error)}`, "error");
@@ -10856,6 +11280,37 @@ Resumen/descripcion: ${skill.description}`;
       showToast(`ID copiado: ${skill.id}`, "success");
     } catch (error) {
       showToast(`No se pudo copiar: ${errorText2(error)}`, "error");
+    }
+  }
+  function updateLayout(surface) {
+    state.surface = surface || state.surface;
+    const compact = state.surface === "panel" || window.matchMedia("(max-width: 760px)").matches;
+    const next = compact ? "compact" : "expanded";
+    const changed = state.layout !== next;
+    state.layout = next;
+    document.body.dataset.layout = next;
+    return changed;
+  }
+  function renderVisibility() {
+    const compact = state.layout === "compact";
+    document.body.dataset.layout = state.layout;
+    els.compactSummary.hidden = !compact;
+    els.compactTabs.hidden = !compact;
+    els.kpis.hidden = compact;
+    els.expandedTabs.hidden = compact;
+    const showManage = compact ? state.compactTab === "skills" : state.expandedTab === "manage";
+    els.managePane.hidden = !showManage;
+    els.packagesPane.hidden = !(compact && state.compactTab === "packages");
+    const showProject = compact ? state.compactTab === "project" : state.expandedTab === "project";
+    els.projectPane.hidden = !showProject;
+    const showUsage = compact ? state.compactTab === "usage" : state.expandedTab === "usage";
+    els.usagePane.hidden = !showUsage;
+    els.detailPane.classList.toggle("open", compact && showManage && state.detailOpen);
+    for (const btn of els.compactTabs.querySelectorAll("[data-ctab]")) {
+      btn.classList.toggle("active", btn.dataset.ctab === state.compactTab);
+    }
+    for (const btn of els.expandedTabs.querySelectorAll("[data-etab]")) {
+      btn.classList.toggle("active", btn.dataset.etab === state.expandedTab);
     }
   }
   function renderError() {
@@ -10880,15 +11335,29 @@ Resumen/descripcion: ${skill.description}`;
     els.kpiTokens.textContent = formatTokens(activeTokens);
     els.kpiTokensSub.textContent = `banco completo ${formatTokens(totalTokens)}`;
     els.kpiTokensCard.classList.remove("budget-ok", "budget-warn", "budget-bad");
-    if (activeTokens > BUDGET_BAD) els.kpiTokensCard.classList.add("budget-bad");
-    else if (activeTokens > BUDGET_WARN) els.kpiTokensCard.classList.add("budget-warn");
-    else els.kpiTokensCard.classList.add("budget-ok");
+    let budgetClass = "budget-ok";
+    if (activeTokens > BUDGET_BAD) budgetClass = "budget-bad";
+    else if (activeTokens > BUDGET_WARN) budgetClass = "budget-warn";
+    els.kpiTokensCard.classList.add(budgetClass);
     els.kpiSavings.textContent = formatTokens(savings);
     els.kpiSavingsSub.textContent = `${hiddenCount} skill${hiddenCount === 1 ? "" : "s"} oculta${hiddenCount === 1 ? "" : "s"} (0 tokens)`;
     const packageNames = Object.keys(state.packages);
     const inUse = packageNames.filter((name) => packageCoverage(name).active > 0).length;
     els.kpiPackages.textContent = String(packageNames.length);
     els.kpiPackagesSub.textContent = `${inUse} con skills activas`;
+    els.cActive.textContent = String(activeCount);
+    els.cTotal.textContent = String(total);
+    els.cTokens.textContent = `${formatTokens(activeTokens)} tok/sesi\xF3n`;
+    els.cBankTotal.textContent = `Banco completo ${formatTokens(totalTokens)}`;
+    els.cSavings.textContent = `ahorro ${formatTokens(savings)}`;
+    const pct = Math.min(100, Math.round(activeTokens / BUDGET_BAD * 100));
+    els.cMeter.style.width = `${pct}%`;
+    els.cMeter.className = activeTokens > BUDGET_BAD ? "bad" : activeTokens > BUDGET_WARN ? "warn" : "";
+    els.ctabSkills.textContent = String(total);
+    els.ctabPackages.textContent = String(packageNames.length);
+    const externalCount = state.discovered.external.length;
+    els.ctabProject.textContent = externalCount ? ` \xB7 ${externalCount}` : "";
+    els.etabProject.textContent = externalCount ? ` \xB7 ${externalCount}` : "";
     els.configPathLabel.textContent = state.configPath;
     els.bankBtn.title = `Banco: ${state.bankPath}`;
   }
@@ -10914,78 +11383,87 @@ Resumen/descripcion: ${skill.description}`;
       els.stateFilters.appendChild(btn);
     }
   }
-  function renderCategoryFilters() {
+  function renderCategoryOptions() {
     const list = categories();
-    els.categoryFilters.innerHTML = "";
-    const all = document.createElement("button");
-    all.type = "button";
-    all.className = `chip-btn${state.categoryFilter === "all" ? " active" : ""}`;
-    all.textContent = `Todas ${state.skills.length}`;
-    all.addEventListener("click", () => {
-      state.categoryFilter = "all";
-      saveUiState();
-      renderAll();
-    });
-    els.categoryFilters.appendChild(all);
+    els.categorySelect.innerHTML = "";
+    const all = document.createElement("option");
+    all.value = "all";
+    all.textContent = `Todas las categor\xEDas (${state.skills.length})`;
+    els.categorySelect.appendChild(all);
     for (const [cat, count] of list) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = `chip-btn${state.categoryFilter === cat ? " active" : ""}`;
-      btn.textContent = `${cat} ${count}`;
-      btn.title = cat;
-      btn.addEventListener("click", () => {
-        state.categoryFilter = cat;
-        saveUiState();
-        renderAll();
-      });
-      els.categoryFilters.appendChild(btn);
+      const opt = document.createElement("option");
+      opt.value = cat;
+      opt.textContent = `${cat} (${count})`;
+      els.categorySelect.appendChild(opt);
     }
+    if (!list.some(([cat]) => cat === state.categoryFilter)) state.categoryFilter = "all";
+    els.categorySelect.value = state.categoryFilter;
+  }
+  function buildPackageCard(name) {
+    const pkg = state.packages[name];
+    const coverage = packageCoverage(name);
+    const card = document.createElement("div");
+    card.className = "pkg-card";
+    card.title = pkg?.description || "";
+    const top = document.createElement("div");
+    top.className = "pkg-top";
+    const pkgName = document.createElement("span");
+    pkgName.className = "pkg-name";
+    pkgName.textContent = name;
+    const pkgCount = document.createElement("span");
+    pkgCount.className = "pkg-count";
+    pkgCount.textContent = `${coverage.active}/${coverage.total} activas`;
+    top.append(pkgName, pkgCount);
+    if (pkg?.description) {
+      const desc = document.createElement("div");
+      desc.className = "pkg-desc";
+      desc.textContent = pkg.description;
+      card.append(top, desc);
+    } else {
+      card.appendChild(top);
+    }
+    const bar = document.createElement("div");
+    bar.className = "pkg-bar";
+    const fill = document.createElement("i");
+    fill.style.width = `${coverage.total ? Math.round(coverage.active / coverage.total * 100) : 0}%`;
+    bar.appendChild(fill);
+    card.appendChild(bar);
+    const actions = document.createElement("div");
+    actions.className = "pkg-actions";
+    const applyBtn = document.createElement("button");
+    applyBtn.type = "button";
+    applyBtn.className = "btn primary";
+    applyBtn.textContent = "Aplicar";
+    applyBtn.title = "Reemplaza las skills del banco activas por las de este paquete";
+    applyBtn.disabled = state.saving || !state.directory || coverage.total === 0;
+    applyBtn.addEventListener("click", () => applyPackage(name, "replace"));
+    const addBtn = document.createElement("button");
+    addBtn.type = "button";
+    addBtn.className = "btn";
+    addBtn.textContent = "\uFF0B Sumar";
+    addBtn.title = "Suma las skills de este paquete a las activas";
+    addBtn.disabled = state.saving || !state.directory || coverage.total === 0;
+    addBtn.addEventListener("click", () => applyPackage(name, "add"));
+    actions.append(applyBtn, addBtn);
+    card.appendChild(actions);
+    return card;
   }
   function renderPackages() {
     const names = Object.keys(state.packages).sort((a, b) => a.localeCompare(b));
     els.packages.innerHTML = "";
+    els.packagesCompact.innerHTML = "";
     els.packageCount.textContent = names.length ? `(${names.length})` : "";
     if (!names.length) {
       const span = document.createElement("span");
       span.className = "hint";
       span.textContent = "Sin packages.json en el banco.";
       els.packages.appendChild(span);
+      els.packagesCompact.appendChild(span.cloneNode(true));
       return;
     }
     for (const name of names) {
-      const pkg = state.packages[name];
-      const coverage = packageCoverage(name);
-      const card = document.createElement("div");
-      card.className = "pkg-card";
-      card.title = pkg?.description || "";
-      const top = document.createElement("div");
-      top.className = "pkg-top";
-      const pkgName = document.createElement("span");
-      pkgName.className = "pkg-name";
-      pkgName.textContent = name;
-      const pkgCount = document.createElement("span");
-      pkgCount.className = "pkg-count";
-      pkgCount.textContent = `${coverage.active}/${coverage.total}`;
-      top.append(pkgName, pkgCount);
-      const actions = document.createElement("div");
-      actions.className = "pkg-actions";
-      const applyBtn = document.createElement("button");
-      applyBtn.type = "button";
-      applyBtn.className = "btn";
-      applyBtn.textContent = "Aplicar";
-      applyBtn.title = "Reemplaza las skills activas por las de este paquete";
-      applyBtn.disabled = state.saving || !state.directory || coverage.total === 0;
-      applyBtn.addEventListener("click", () => applyPackage(name, "replace"));
-      const addBtn = document.createElement("button");
-      addBtn.type = "button";
-      addBtn.className = "btn";
-      addBtn.textContent = "+";
-      addBtn.title = "Suma las skills de este paquete a las activas";
-      addBtn.disabled = state.saving || !state.directory || coverage.total === 0;
-      addBtn.addEventListener("click", () => applyPackage(name, "add"));
-      actions.append(applyBtn, addBtn);
-      card.append(top, actions);
-      els.packages.appendChild(card);
+      els.packages.appendChild(buildPackageCard(name));
+      els.packagesCompact.appendChild(buildPackageCard(name));
     }
   }
   function renderList() {
@@ -11020,15 +11498,13 @@ Resumen/descripcion: ${skill.description}`;
       row.dataset.skillId = skill.id;
       row.addEventListener("click", (event) => {
         if (event.target.closest(".switch-wrap")) return;
-        const mobile = window.matchMedia("(max-width: 920px)").matches;
-        selectSkill(skill.id, mobile);
+        selectSkill(skill.id);
       });
       row.addEventListener("keydown", (event) => {
         if (event.key === "Enter" || event.key === " ") {
           if (event.target.closest(".switch-wrap")) return;
           event.preventDefault();
-          const mobile = window.matchMedia("(max-width: 920px)").matches;
-          selectSkill(skill.id, mobile);
+          selectSkill(skill.id);
         }
       });
       const switchWrap = document.createElement("div");
@@ -11056,7 +11532,6 @@ Resumen/descripcion: ${skill.description}`;
       const catBadge = document.createElement("span");
       catBadge.className = "badge cat";
       catBadge.textContent = skill.category || "otros";
-      catBadge.title = "Categor\xEDa";
       const tokenBadge = document.createElement("span");
       tokenBadge.className = "badge";
       tokenBadge.textContent = `${formatTokens(skill.descriptionTokens)} tok/sesi\xF3n`;
@@ -11075,12 +11550,24 @@ Resumen/descripcion: ${skill.description}`;
       main.append(top, desc);
       const tag = document.createElement("span");
       tag.className = `state-tag${active2 ? " on" : ""}`;
-      tag.textContent = active2 ? "Activa" : "Oculta";
+      tag.textContent = active2 ? "Activa" : "Inactiva";
       row.append(switchWrap, main, tag);
       frag.appendChild(row);
     }
     els.list.appendChild(frag);
     els.list.scrollTop = prevScroll;
+  }
+  function skillUsageAllTime(id) {
+    let count = 0;
+    let last = 0;
+    for (const event of state.usageEvents) {
+      if (event.event === "skill_loaded" && event.skillId === id) {
+        count += 1;
+        const ts = Date.parse(event.ts);
+        if (Number.isFinite(ts)) last = Math.max(last, ts);
+      }
+    }
+    return { count, last };
   }
   function renderDetail() {
     els.detailBody.innerHTML = "";
@@ -11108,11 +11595,13 @@ Resumen/descripcion: ${skill.description}`;
     } else {
       els.detailBody.append(title, desc);
     }
+    const usage = skillUsageAllTime(skill.id);
     const dl = document.createElement("dl");
     dl.className = "meta-grid";
     const rows = [
       ["Estado", active2 ? "Activa (visible al modelo)" : "Inactiva (oculta, 0 tokens)"],
       ["Tokens", `${formatTokens(skill.descriptionTokens)} por sesi\xF3n \xB7 cuerpo ${formatTokens(skill.bodyTokens)}`],
+      ["Uso", usage.count ? `${usage.count} invocaci\xF3n${usage.count === 1 ? "" : "es"} \xB7 ${formatLastUsed(usage.last)}` : "Sin registros de uso"],
       ["Categor\xEDa", skill.category || "otros"],
       ["Licencia", skill.license || "\u2014"],
       ["Origen", skill.origin || "\u2014"]
@@ -11149,7 +11638,6 @@ Resumen/descripcion: ${skill.description}`;
     els.detailBody.appendChild(hint);
     const previewLabel = document.createElement("div");
     previewLabel.className = "section-label";
-    previewLabel.style.margin = "2px 0 0";
     previewLabel.textContent = "Vista previa \xB7 SKILL.md";
     els.detailBody.appendChild(previewLabel);
     if (state.previewLoading && state.previewId === skill.id) {
@@ -11169,6 +11657,416 @@ Resumen/descripcion: ${skill.description}`;
       els.detailBody.appendChild(pre);
     }
   }
+  function renderProject() {
+    els.projectContent.innerHTML = "";
+    if (!state.directory) {
+      const empty = document.createElement("div");
+      empty.className = "detail-empty";
+      empty.textContent = "Abre un proyecto para detectar sus skills y cruzarlas con el banco.";
+      els.projectContent.appendChild(empty);
+      return;
+    }
+    const { external, matched, unreadable } = state.discovered;
+    const unmanaged = external.filter((s) => !state.managedExternal.has(s.id));
+    if (external.length) {
+      const banner = document.createElement("div");
+      banner.className = "proj-banner";
+      const b = document.createElement("b");
+      b.textContent = unmanaged.length ? `${unmanaged.length} skill${unmanaged.length === 1 ? "" : "s"} del proyecto fuera de tu banco` : "Todas las skills externas detectadas est\xE1n autorizadas";
+      const span = document.createElement("span");
+      span.textContent = "Puedes autorizar a Skills Bank para gestionar su visibilidad y consumo. Gestionar solo a\xF1ade/quita reglas de permiso; no modifica archivos de las skills.";
+      banner.append(b, span);
+      els.projectContent.appendChild(banner);
+    } else {
+      const ok = document.createElement("div");
+      ok.className = "proj-banner";
+      ok.innerHTML = "<b>Sin skills externas detectadas</b><span>Se revisaron .opencode/skills, .claude/skills, .agents/skills y las rutas locales configuradas.</span>";
+      els.projectContent.appendChild(ok);
+    }
+    if (external.length) {
+      const label = document.createElement("div");
+      label.className = "proj-section-title";
+      label.textContent = `Skills del proyecto fuera del banco (${external.length})`;
+      els.projectContent.appendChild(label);
+      const list = document.createElement("div");
+      list.className = "proj-list";
+      for (const skill of external) {
+        const managed = state.managedExternal.has(skill.id);
+        const active2 = state.active.has(skill.id);
+        const card = document.createElement("div");
+        card.className = "proj-item";
+        const head = document.createElement("div");
+        head.className = "proj-head";
+        const idEl = document.createElement("span");
+        idEl.className = "skill-id";
+        idEl.textContent = skill.id;
+        const badges = document.createElement("div");
+        badges.className = "skill-top";
+        const stateBadge = document.createElement("span");
+        stateBadge.className = `badge ${managed ? "ok" : "warn"}`;
+        stateBadge.textContent = managed ? "Gestionada" : "Sin gestionar";
+        const tokenBadge = document.createElement("span");
+        tokenBadge.className = "badge";
+        tokenBadge.textContent = `${formatTokens(skill.descriptionTokens)} tok/sesi\xF3n`;
+        badges.append(stateBadge, tokenBadge);
+        head.append(idEl, badges);
+        const source = document.createElement("div");
+        source.className = "proj-source";
+        source.textContent = `${skill.path} \xB7 ${formatTokens(skill.bodyTokens)} tok de cuerpo`;
+        const desc = document.createElement("div");
+        desc.className = "pkg-desc";
+        desc.textContent = skill.description || "(sin descripci\xF3n)";
+        const row = document.createElement("div");
+        row.className = "proj-row";
+        if (managed) {
+          const tag = document.createElement("span");
+          tag.className = `state-tag${active2 ? " on" : ""}`;
+          tag.textContent = active2 ? "Activa" : "Inactiva";
+          const sw = document.createElement("button");
+          sw.type = "button";
+          sw.className = `switch${active2 ? " on" : ""}`;
+          sw.setAttribute("role", "switch");
+          sw.setAttribute("aria-checked", String(active2));
+          sw.setAttribute("aria-label", `${active2 ? "Desactivar" : "Activar"} ${skill.id}`);
+          sw.disabled = state.saving;
+          sw.addEventListener("click", () => toggleExternal(skill.id, !active2));
+          const revoke = document.createElement("button");
+          revoke.type = "button";
+          revoke.className = "btn small";
+          revoke.textContent = "Dejar de gestionar";
+          revoke.title = "Quita las reglas de permiso de esta skill y olvida el consentimiento";
+          revoke.disabled = state.saving;
+          revoke.addEventListener("click", () => revokeExternal(skill.id));
+          row.append(tag, sw, revoke);
+        } else {
+          const note = document.createElement("span");
+          note.className = "proj-note";
+          note.textContent = "No se modifica hasta que lo autorices.";
+          const allow = document.createElement("button");
+          allow.type = "button";
+          allow.className = "btn small primary";
+          allow.textContent = "Permitir gesti\xF3n";
+          allow.disabled = state.saving;
+          allow.addEventListener("click", () => permitExternal(skill.id));
+          row.append(note, allow);
+        }
+        card.append(head, source, desc, row);
+        list.appendChild(card);
+      }
+      els.projectContent.appendChild(list);
+    }
+    if (matched.length) {
+      const label = document.createElement("div");
+      label.className = "proj-section-title";
+      label.textContent = `Tambi\xE9n en tu banco (${matched.length})`;
+      els.projectContent.appendChild(label);
+      const list = document.createElement("div");
+      list.className = "proj-list";
+      for (const skill of matched) {
+        const card = document.createElement("div");
+        card.className = "proj-item";
+        const head = document.createElement("div");
+        head.className = "proj-head";
+        const idEl = document.createElement("span");
+        idEl.className = "skill-id";
+        idEl.textContent = skill.id;
+        const badge = document.createElement("span");
+        badge.className = "badge ok";
+        badge.textContent = "Cubierta por el banco";
+        head.append(idEl, badge);
+        const source = document.createElement("div");
+        source.className = "proj-source";
+        source.textContent = skill.path;
+        const note = document.createElement("div");
+        note.className = "proj-note";
+        note.textContent = "Existe en el proyecto y en el banco; las reglas de Skills Bank controlan el ID desde el banco.";
+        card.append(head, source, note);
+        list.appendChild(card);
+      }
+      els.projectContent.appendChild(list);
+    }
+    if (unreadable.length) {
+      const label = document.createElement("div");
+      label.className = "proj-section-title";
+      label.textContent = `Fuentes no legibles (${unreadable.length})`;
+      els.projectContent.appendChild(label);
+      const list = document.createElement("div");
+      list.className = "proj-list";
+      for (const item of unreadable) {
+        const card = document.createElement("div");
+        card.className = "proj-item";
+        const source = document.createElement("div");
+        source.className = "proj-source";
+        source.textContent = item.source;
+        const reason = document.createElement("div");
+        reason.className = "proj-note";
+        reason.textContent = item.reason;
+        card.append(source, reason);
+        list.appendChild(card);
+      }
+      els.projectContent.appendChild(list);
+    }
+  }
+  function renderUsage() {
+    els.usageContent.innerHTML = "";
+    const compact = state.layout === "compact";
+    const effectiveScope = state.directory ? state.usageScope : "all";
+    const skillsById = Object.fromEntries(state.skills.map((skill) => [skill.id, skill]));
+    const agg = aggregateUsage(state.usageEvents, {
+      skillsById,
+      project: state.directory,
+      scope: effectiveScope,
+      rangeDays: state.usageRange,
+      now: Date.now()
+    });
+    const controls = document.createElement("div");
+    controls.className = "usage-controls";
+    const period = document.createElement("select");
+    period.className = "text-input";
+    period.style.flex = "0 0 auto";
+    period.setAttribute("aria-label", "Periodo de uso");
+    for (const days of [7, 30, 90]) {
+      const opt = document.createElement("option");
+      opt.value = String(days);
+      opt.textContent = `\xDAltimos ${days} d\xEDas`;
+      opt.selected = state.usageRange === days;
+      period.appendChild(opt);
+    }
+    period.addEventListener("change", () => {
+      state.usageRange = Number(period.value);
+      saveUiState();
+      renderAll();
+    });
+    const scope = document.createElement("select");
+    scope.className = "text-input";
+    scope.style.flex = "0 0 auto";
+    scope.setAttribute("aria-label", "Alcance de uso");
+    const optProject = document.createElement("option");
+    optProject.value = "project";
+    optProject.textContent = "Proyecto actual";
+    optProject.disabled = !state.directory;
+    optProject.selected = effectiveScope === "project";
+    const optAll = document.createElement("option");
+    optAll.value = "all";
+    optAll.textContent = "Todos los proyectos";
+    optAll.selected = effectiveScope === "all";
+    scope.append(optProject, optAll);
+    scope.addEventListener("change", () => {
+      state.usageScope = scope.value;
+      saveUiState();
+      renderAll();
+    });
+    const refreshUsage = document.createElement("button");
+    refreshUsage.type = "button";
+    refreshUsage.className = "btn small";
+    refreshUsage.textContent = "Actualizar uso";
+    refreshUsage.addEventListener("click", async () => {
+      await loadUsageRaw();
+      renderAll();
+      showToast("Historial de uso recargado.", "info");
+    });
+    const clearBtn = document.createElement("button");
+    clearBtn.type = "button";
+    clearBtn.className = "btn small danger";
+    clearBtn.textContent = state.clearArmed ? "\xBFConfirmar borrado?" : "Borrar historial";
+    clearBtn.title = "Elimina el historial local de uso (no afecta a las skills)";
+    clearBtn.addEventListener("click", async () => {
+      if (!state.clearArmed) {
+        state.clearArmed = true;
+        renderUsage();
+        if (clearTimer) clearTimeout(clearTimer);
+        clearTimer = setTimeout(() => {
+          state.clearArmed = false;
+          if (!els.usagePane.hidden) renderUsage();
+        }, 4e3);
+        return;
+      }
+      state.clearArmed = false;
+      try {
+        await clearUsageEvents(host);
+        await loadUsageRaw();
+        showToast("Historial de uso borrado.", "info");
+      } catch (error) {
+        showToast(`No se pudo borrar el historial: ${errorText2(error)}`, "error");
+      }
+      renderAll();
+    });
+    controls.append(period, scope, refreshUsage, clearBtn);
+    els.usageContent.appendChild(controls);
+    if (state.usageErrors.length) {
+      const warn2 = document.createElement("div");
+      warn2.className = "error-banner";
+      warn2.textContent = `No se pudo leer parte del historial local: ${state.usageErrors.join(" \xB7 ")}`;
+      els.usageContent.appendChild(warn2);
+    }
+    const activeSkills = state.skills.filter((skill) => state.active.has(skill.id));
+    const unusedActive = activeSkills.filter((skill) => !agg.bySkill.has(skill.id));
+    const unusedTokens = unusedActive.reduce((sum, skill) => sum + skill.descriptionTokens, 0);
+    const top = agg.topSkills[0];
+    const cards = document.createElement("div");
+    cards.className = "usage-cards";
+    const makeCard = (label, value, sub) => {
+      const card = document.createElement("div");
+      card.className = "usage-card";
+      const span = document.createElement("span");
+      span.textContent = label;
+      const b = document.createElement("b");
+      b.textContent = value;
+      const small = document.createElement("small");
+      small.textContent = sub;
+      card.append(span, b, small);
+      return card;
+    };
+    cards.append(
+      makeCard("Invocaciones", String(agg.totalLoads), `${agg.autoCount} auto \xB7 ${agg.manualCount} manual`),
+      makeCard("Skill m\xE1s usada", top ? top.id : "\u2014", top ? `${top.total} usos \xB7 ${formatTokens(top.estTokens)} tok est.` : "sin registros en el periodo"),
+      makeCard(
+        "Activas sin uso",
+        String(unusedActive.length),
+        unusedActive.length ? `ahorrar\xEDas ${formatTokens(unusedTokens)}/sesi\xF3n` : "sin skills activas sin uso"
+      )
+    );
+    els.usageContent.appendChild(cards);
+    if (!agg.totalLoads) {
+      const empty = document.createElement("div");
+      empty.className = "usage-box";
+      const msg = document.createElement("div");
+      msg.className = "insight";
+      msg.innerHTML = "<b>A\xFAn no hay invocaciones registradas en este periodo.</b><br>Las invocaciones manuales desde <b>Invocar</b> se registran siempre. Para registrar tambi\xE9n las cargas autom\xE1ticas que hace el modelo, instala la extensi\xF3n con permiso de <b>A\xF1adir un plugin a OpenCode</b> y vuelve a abrir OpenCode.";
+      empty.appendChild(msg);
+      els.usageContent.appendChild(empty);
+    } else {
+      const insights = [];
+      if (unusedActive.length) {
+        insights.push(
+          `<b>${unusedActive.length} skill${unusedActive.length === 1 ? "" : "s"} activa${unusedActive.length === 1 ? "" : "s"} sin uso</b> en ${agg.rangeDays} d\xEDas: ${unusedActive.slice(0, 5).map((s) => s.id).join(", ")}${unusedActive.length > 5 ? "\u2026" : ""}. Podr\xEDas desactivarla${unusedActive.length === 1 ? "" : "s"} para ahorrar ~${unusedTokens} tokens/sesi\xF3n.`
+        );
+      }
+      const manualInactive = agg.ranking.filter((r) => r.manual > 0 && !state.active.has(r.id));
+      if (manualInactive.length) {
+        insights.push(
+          `<b>Uso manual en skills inactivas:</b> ${manualInactive.slice(0, 5).map((r) => r.id).join(", ")}. Podr\xEDas activarlas si las usas con frecuencia.`
+        );
+      }
+      if (insights.length) {
+        const box = document.createElement("div");
+        box.className = "usage-box";
+        const title = document.createElement("h3");
+        title.textContent = "Sugerencias";
+        box.appendChild(title);
+        for (const text of insights) {
+          const p = document.createElement("div");
+          p.className = "insight";
+          p.innerHTML = text;
+          box.appendChild(p);
+        }
+        els.usageContent.appendChild(box);
+      }
+      const grid = document.createElement("div");
+      grid.className = "usage-grid";
+      const rankBox = document.createElement("div");
+      rankBox.className = "usage-box";
+      const rankTitle = document.createElement("h3");
+      rankTitle.textContent = "Ranking de uso";
+      rankBox.appendChild(rankTitle);
+      const maxCount = Math.max(1, ...agg.ranking.map((r) => r.total));
+      for (const item of agg.ranking.slice(0, compact ? 8 : 15)) {
+        const row = document.createElement("div");
+        row.className = "rank-row";
+        const name = document.createElement("span");
+        name.className = "rank-name";
+        name.textContent = item.id;
+        const meta = document.createElement("span");
+        meta.className = "rank-meta";
+        meta.textContent = `${item.total} usos \xB7 ${formatTokens(item.estTokens)} tok \xB7 ${formatLastUsed(item.lastUsed)}`;
+        const bar = document.createElement("div");
+        bar.className = "rank-bar";
+        const fill = document.createElement("i");
+        fill.style.width = `${Math.max(4, Math.round(item.total / maxCount * 100))}%`;
+        bar.appendChild(fill);
+        row.append(name, meta, bar);
+        rankBox.appendChild(row);
+      }
+      grid.appendChild(rankBox);
+      const rightCol = document.createElement("div");
+      rightCol.style.display = "flex";
+      rightCol.style.flexDirection = "column";
+      rightCol.style.gap = "8px";
+      rightCol.style.minWidth = "0";
+      const heatBox = document.createElement("div");
+      heatBox.className = "usage-box";
+      const heatTitle = document.createElement("h3");
+      heatTitle.textContent = "\xBFEn qu\xE9 momentos? (hora local)";
+      heatBox.appendChild(heatTitle);
+      const heatWrap = document.createElement("div");
+      heatWrap.className = "heatmap-wrap";
+      const heat = document.createElement("div");
+      heat.className = "heatmap";
+      const dayLabels = ["Lun", "Mar", "Mi\xE9", "Jue", "Vie", "S\xE1b", "Dom"];
+      const maxHeat = Math.max(1, ...agg.heatmap.flat());
+      for (let d = 0; d < 7; d++) {
+        const label = document.createElement("span");
+        label.className = "heat-label";
+        label.textContent = dayLabels[d];
+        heat.appendChild(label);
+        for (let h = 0; h < 24; h++) {
+          const value = agg.heatmap[d][h];
+          const cell = document.createElement("span");
+          cell.className = `heat-cell${value ? " has" : ""}`;
+          if (value) {
+            const pct = Math.max(22, Math.round(value / maxHeat * 100));
+            cell.style.background = `color-mix(in srgb, var(--accent) ${pct}%, transparent)`;
+          }
+          cell.title = `${dayLabels[d]} ${String(h).padStart(2, "0")}:00 \xB7 ${value} uso${value === 1 ? "" : "s"}`;
+          heat.appendChild(cell);
+        }
+      }
+      heatWrap.appendChild(heat);
+      const hours = document.createElement("div");
+      hours.className = "heat-hours";
+      hours.appendChild(document.createElement("span"));
+      for (let h = 0; h < 24; h++) {
+        const span = document.createElement("span");
+        span.textContent = h % 6 === 0 ? String(h) : "";
+        span.style.textAlign = "left";
+        hours.appendChild(span);
+      }
+      heatWrap.appendChild(hours);
+      heatBox.appendChild(heatWrap);
+      rightCol.appendChild(heatBox);
+      const trendBox = document.createElement("div");
+      trendBox.className = "usage-box";
+      const trendTitle = document.createElement("h3");
+      trendTitle.textContent = `Tendencia \xB7 \xFAltimos ${agg.rangeDays} d\xEDas`;
+      trendBox.appendChild(trendTitle);
+      const trend = document.createElement("div");
+      trend.className = "trend";
+      const maxTrend = Math.max(1, ...agg.trend.map((d) => d.count));
+      for (const point of agg.trend) {
+        const col = document.createElement("div");
+        col.className = "trend-col";
+        const bar = document.createElement("div");
+        bar.className = "trend-bar";
+        const pct = point.count ? Math.max(4, Math.round(point.count / maxTrend * 100)) : 0;
+        bar.style.height = `${Math.max(2, Math.round(pct / 100 * 78))}px`;
+        bar.style.opacity = point.count ? "0.85" : "0.18";
+        col.title = `${point.day} \xB7 ${point.count} uso${point.count === 1 ? "" : "s"}`;
+        const day = document.createElement("span");
+        day.className = "trend-day";
+        day.textContent = point.day.slice(5);
+        col.append(bar, day);
+        trend.appendChild(col);
+      }
+      trendBox.appendChild(trend);
+      rightCol.appendChild(trendBox);
+      grid.appendChild(rightCol);
+      els.usageContent.appendChild(grid);
+    }
+    const footnote = document.createElement("div");
+    footnote.className = "hint";
+    footnote.textContent = "Historial local en ~/.opencode-skills-bank/usage (solo IDs de skill, hora, proyecto, sesi\xF3n y origen; nunca prompts ni contenido). Retenci\xF3n: 90 d\xEDas.";
+    els.usageContent.appendChild(footnote);
+  }
   function renderControls() {
     const noProject = !state.directory;
     const busy = state.saving || state.loading;
@@ -11179,18 +12077,21 @@ Resumen/descripcion: ${skill.description}`;
     els.undoBtn.disabled = busy || noProject;
     els.saveBank.disabled = state.saving;
     els.reloadBank.disabled = state.loading;
-    els.bankBtn.disabled = false;
     els.sortSelect.value = state.sort;
+    els.categorySelect.value = state.categoryFilter;
     if (document.activeElement !== els.search) els.search.value = state.query;
   }
   function renderAll() {
+    renderVisibility();
     renderError();
     renderKpis();
     renderStateFilters();
-    renderCategoryFilters();
+    renderCategoryOptions();
     renderPackages();
     renderList();
     renderDetail();
+    renderProject();
+    if (!els.usagePane.hidden) renderUsage();
     renderControls();
   }
   els.saveBank.addEventListener("click", saveBankPath);
@@ -11214,6 +12115,12 @@ Resumen/descripcion: ${skill.description}`;
     state.query = els.search.value;
     saveUiState();
     renderList();
+    renderControls();
+  });
+  els.categorySelect.addEventListener("change", () => {
+    state.categoryFilter = els.categorySelect.value;
+    saveUiState();
+    renderAll();
   });
   els.sortSelect.addEventListener("change", () => {
     state.sort = els.sortSelect.value;
@@ -11224,15 +12131,27 @@ Resumen/descripcion: ${skill.description}`;
   els.deactivateVisible.addEventListener("click", () => setVisibleActive(false));
   els.deactivateAll.addEventListener("click", deactivateAll);
   els.undoBtn.addEventListener("click", undoActive);
-  els.mobileFiltersBtn.addEventListener("click", () => els.sidebar.classList.add("open"));
-  els.mobileDetailBtn.addEventListener("click", () => els.detail.classList.add("open"));
-  els.closeSidebar.addEventListener("click", () => els.sidebar.classList.remove("open"));
-  els.closeDetail.addEventListener("click", () => {
-    els.detail.classList.remove("open");
-    state.selectedId = null;
-    saveUiState();
-    renderList();
-    renderDetail();
+  els.closeDetail.addEventListener("click", closeDetail);
+  for (const btn of els.compactTabs.querySelectorAll("[data-ctab]")) {
+    btn.addEventListener("click", () => {
+      state.compactTab = btn.dataset.ctab;
+      state.detailOpen = false;
+      saveUiState();
+      if (state.compactTab === "usage") void loadUsageRaw().then(() => renderAll());
+      else renderAll();
+    });
+  }
+  for (const btn of els.expandedTabs.querySelectorAll("[data-etab]")) {
+    btn.addEventListener("click", () => {
+      state.expandedTab = btn.dataset.etab;
+      saveUiState();
+      if (state.expandedTab === "usage") void loadUsageRaw().then(() => renderAll());
+      else renderAll();
+    });
+  }
+  window.addEventListener("resize", () => {
+    const changed = updateLayout(state.surface);
+    if (changed) renderAll();
   });
   async function init() {
     if (!state.uiLoaded) {
@@ -11240,11 +12159,15 @@ Resumen/descripcion: ${skill.description}`;
       try {
         const saved = await host.storage.get("uiState");
         if (saved && typeof saved === "object") {
+          if (["skills", "packages", "project", "usage"].includes(saved.compactTab)) state.compactTab = saved.compactTab;
+          if (["manage", "project", "usage"].includes(saved.expandedTab)) state.expandedTab = saved.expandedTab;
           if (typeof saved.query === "string") state.query = saved.query;
           if (["all", "active", "inactive"].includes(saved.stateFilter)) state.stateFilter = saved.stateFilter;
           if (typeof saved.categoryFilter === "string") state.categoryFilter = saved.categoryFilter;
           if (["name", "tokens", "active"].includes(saved.sort)) state.sort = saved.sort;
           if (typeof saved.selectedId === "string" || saved.selectedId === null) state.selectedId = saved.selectedId;
+          if ([7, 30, 90].includes(Number(saved.usageRange))) state.usageRange = Number(saved.usageRange);
+          if (["project", "all"].includes(saved.usageScope)) state.usageScope = saved.usageScope;
           els.search.value = state.query;
         }
       } catch {
@@ -11254,15 +12177,18 @@ Resumen/descripcion: ${skill.description}`;
   }
   host.onReady((ctx) => {
     applyHostReady(ctx, document.documentElement);
+    updateLayout(ctx.surface);
     els.project.textContent = ctx.directory || "Sin proyecto abierto";
     const changed = state.directory !== ctx.directory;
     state.directory = ctx.directory;
     if (changed || !state.initialized) {
       state.initialized = true;
+      state.detailOpen = false;
       void init();
     } else {
       renderAll();
     }
   });
+  updateLayout("page");
   renderAll();
 })();
