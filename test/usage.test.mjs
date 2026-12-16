@@ -1,16 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { parseEventLines, dedupeEvents, aggregateUsage, sameProject } from "../src/domain/usage.js";
 import {
-  parseEventLines,
-  dedupeEvents,
-  aggregateUsage,
-  sameProject,
   EXT_EVENTS_PATH,
   PLUGIN_EVENTS_PATH,
   BACKFILL_EVENTS_PATH,
   appendExtensionEvent,
   readUsageEvents,
-} from "../src/usage.js";
+} from "../src/application/usage-service.js";
 
 function mockHost(files = {}) {
   const store = { ...files };

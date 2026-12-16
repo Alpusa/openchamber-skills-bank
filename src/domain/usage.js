@@ -1,7 +1,3 @@
-export const USAGE_DIR = "~/.opencode-skills-bank/usage";
-export const PLUGIN_EVENTS_PATH = `${USAGE_DIR}/events-plugin.jsonl`;
-export const EXT_EVENTS_PATH = `${USAGE_DIR}/events-extension.jsonl`;
-export const BACKFILL_EVENTS_PATH = `${USAGE_DIR}/events-backfill.jsonl`;
 export const USAGE_RETENTION_DAYS = 90;
 const MAX_EXT_EVENTS = 1500;
 
@@ -45,20 +41,6 @@ export function trimEvents(events, now = Date.now(), retentionDays = USAGE_RETEN
   return kept.slice(Math.max(0, kept.length - maxEvents));
 }
 
-export async function readUsageEvents(host) {
-  const events = [];
-  const errors = [];
-  for (const path of [EXT_EVENTS_PATH, BACKFILL_EVENTS_PATH, PLUGIN_EVENTS_PATH]) {
-    try {
-      const { content } = await host.readFile(path);
-      events.push(...parseEventLines(content));
-    } catch (error) {
-      if (error?.code !== "NOT_FOUND") errors.push(`${path}: ${error?.code || error?.message || error}`);
-    }
-  }
-  return { events: dedupeEvents(events), errors };
-}
-
 export function dedupeEvents(events) {
   const seenCalls = new Set();
   const seenExact = new Set();
@@ -76,25 +58,6 @@ export function dedupeEvents(events) {
     result.push(event);
   }
   return result.sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
-}
-
-export async function appendExtensionEvent(host, event) {
-  let existing = [];
-  try {
-    const { content } = await host.readFile(EXT_EVENTS_PATH);
-    existing = parseEventLines(content);
-  } catch (error) {
-    if (error?.code !== "NOT_FOUND") throw error;
-  }
-  const kept = trimEvents([...existing, event]);
-  const text = kept.map((item) => JSON.stringify(item)).join("\n") + (kept.length ? "\n" : "");
-  await host.writeFile(EXT_EVENTS_PATH, text);
-}
-
-export async function clearUsageEvents(host) {
-  await host.writeFile(EXT_EVENTS_PATH, "");
-  await host.writeFile(BACKFILL_EVENTS_PATH, "");
-  await host.writeFile(PLUGIN_EVENTS_PATH, "");
 }
 
 function localDayKey(date) {

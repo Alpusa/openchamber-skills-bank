@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { loadBank, splitFrontmatter, tokens } from "../src/bank.js";
+import { loadBank } from "../src/application/bank-service.js";
+import { splitFrontmatter, tokens } from "../src/domain/skills.js";
 
 function mockHost(files) {
   const dirs = new Map();

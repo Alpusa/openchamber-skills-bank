@@ -88,7 +88,13 @@ npm test
 npm run build
 ```
 
-- Fuente: `src/main.js` (UI/estado), `src/bank.js` (banco), `src/config.js` (JSONC + reglas por ID), `src/discover.js` (skills del proyecto), `src/usage.js` (eventos y agregados), `plugin/index.js` (hook de OpenCode).
+- Arquitectura por capas (ver `docs/architecture.md`):
+  - `src/domain/`: lógica pura (`config.js`, `skills.js`, `usage.js`).
+  - `src/application/`: casos de uso (`bank-service.js`, `discovery-service.js`, `project-service.js`, `usage-service.js`).
+  - `src/infrastructure/`: adaptador de OpenChamber (`openchamber-host.js`).
+  - `src/ui/`: render por funcionalidad (`render-overview.js`, `render-packages.js`, `render-skills.js`, `render-project.js`, `render-usage.js`, `feedback.js`, `shell.js`, `elements.js`, `format.js`, `render-all.js`).
+  - `src/main.js`: composition root, estado, acciones y eventos.
+  - `plugin/index.js` (hook de OpenCode) y `service/main.js` (backfill) como entrypoints separados.
 - Salida que se instala: `panel/index.html` y `panel/main.js` (bundle IIFE generado por esbuild).
 - Decisiones: `docs/decisions/ADR-001-...` y `ADR-002-...`.
 

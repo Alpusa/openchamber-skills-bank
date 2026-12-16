@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { discoverProjectSkills } from "../src/discover.js";
+import { discoverProjectSkills } from "../src/application/discovery-service.js";
 
 function mockHost(entriesByDir, files) {
   return {

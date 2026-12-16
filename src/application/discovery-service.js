@@ -1,4 +1,4 @@
-import { splitFrontmatter, tokens } from "./bank.js";
+import { splitFrontmatter, tokens } from "../domain/skills.js";
 
 const DEFAULT_SOURCES = [".claude/skills", ".agents/skills", ".opencode/skills"];
 
@@ -36,7 +36,7 @@ async function scanSource(host, sourcePath, sourceLabel, map) {
         const { content } = await host.readFile(filePath);
         map.set(entry.name, skillFromContent(content, entry.name, sourceLabel, filePath));
       } catch {
-        /* directorio sin SKILL.md o no legible: se omite */
+        /* directorio sin SKILL.md o no legible */
       }
     } else if (entry.kind === "file" && entry.name.toLowerCase().endsWith(".md")) {
       if (entry.name.toLowerCase() === "skill.md") continue;
@@ -45,7 +45,7 @@ async function scanSource(host, sourcePath, sourceLabel, map) {
         const { content } = await host.readFile(`${sourcePath}/${entry.name}`);
         map.set(id, skillFromContent(content, id, sourceLabel, `${sourcePath}/${entry.name}`));
       } catch {
-        /* archivo no legible: se omite */
+        /* archivo no legible */
       }
     }
   }

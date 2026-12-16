@@ -2687,6 +2687,11 @@ ${GUEST_SCROLLBAR_CSS}
 ${UI_SIZE_CSS}
 ${GUEST_UI_LOOK_CSS}`;
 
+  // src/infrastructure/openchamber-host.js
+  function createOpenChamberHost() {
+    return connectHost();
+  }
+
   // node_modules/jsonc-parser/lib/esm/impl/scanner.js
   function createScanner(text, ignoreTrivia = false) {
     const len2 = text.length;
@@ -4059,7 +4064,7 @@ ${GUEST_UI_LOOK_CSS}`;
     return text;
   }
 
-  // src/config.js
+  // src/domain/config.js
   var MANAGED_SKILLS_SUFFIX = "/opencode-skills/skills";
   var BANK_PATTERNS = [/^~\/Documents\/opencode-skills\/?$/, /^~\/opencode-skills\/?$/];
   function normalizeBankPath(input) {
@@ -4129,6 +4134,218 @@ ${GUEST_UI_LOOK_CSS}`;
     text = applyEdits(text, edits);
     edits = modify(text, ["permissions"], nextConfig.permissions, options);
     return applyEdits(text, edits);
+  }
+
+  // src/domain/usage.js
+  var USAGE_RETENTION_DAYS = 90;
+  var MAX_EXT_EVENTS = 1500;
+  function normalizeProjectPath(value) {
+    return String(value || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  }
+  function sameProject(a, b) {
+    if (!a || !b) return false;
+    return normalizeProjectPath(a) === normalizeProjectPath(b);
+  }
+  function parseEventLines(text) {
+    const result = [];
+    for (const line of String(text || "").split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const event = JSON.parse(trimmed);
+        if (event && typeof event === "object" && typeof event.ts === "string" && typeof event.event === "string") {
+          result.push(event);
+        }
+      } catch {
+      }
+    }
+    return result;
+  }
+  function trimEvents(events, now = Date.now(), retentionDays = USAGE_RETENTION_DAYS, maxEvents = MAX_EXT_EVENTS) {
+    const minTs = now - retentionDays * 24 * 60 * 60 * 1e3;
+    const kept = events.filter((event) => {
+      const ts = Date.parse(event.ts);
+      return Number.isFinite(ts) && ts >= minTs;
+    }).sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
+    return kept.slice(Math.max(0, kept.length - maxEvents));
+  }
+  function dedupeEvents(events) {
+    const seenCalls = /* @__PURE__ */ new Set();
+    const seenExact = /* @__PURE__ */ new Set();
+    const result = [];
+    for (const event of events) {
+      if (event.event === "skill_loaded" && typeof event.callId === "string" && event.callId) {
+        const key = `${event.callId}|${event.skillId}`;
+        if (seenCalls.has(key)) continue;
+        seenCalls.add(key);
+      } else {
+        const key = `${event.ts}|${event.event}|${event.project || ""}|${event.skillId || ""}|${event.trigger || ""}`;
+        if (seenExact.has(key)) continue;
+        seenExact.add(key);
+      }
+      result.push(event);
+    }
+    return result.sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
+  }
+  function localDayKey(date) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, "0");
+    const d = String(date.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+  function aggregateUsage(events, options = {}) {
+    const {
+      skillsById = {},
+      project = null,
+      scope = "project",
+      rangeDays = 30,
+      now = Date.now(),
+      slot = null,
+      day = null
+    } = options;
+    const end = new Date(now);
+    const start = now - rangeDays * 24 * 60 * 60 * 1e3;
+    const filterProject = scope === "project" && project;
+    const filterSlot = slot && Number.isInteger(slot.day) && Number.isInteger(slot.hour) ? slot : null;
+    const filterDay = typeof day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null;
+    const bySkill = /* @__PURE__ */ new Map();
+    const heatmap = Array.from({ length: 7 }, () => Array(24).fill(0));
+    const trendDays = Math.min(Math.max(1, rangeDays), 30);
+    const dayKeys = [];
+    for (let i = trendDays - 1; i >= 0; i--) {
+      dayKeys.push(localDayKey(new Date(now - i * 24 * 60 * 60 * 1e3)));
+    }
+    const daily = Object.fromEntries(dayKeys.map((key) => [key, 0]));
+    let totalLoads = 0;
+    let autoCount = 0;
+    let manualCount = 0;
+    const projectSet = /* @__PURE__ */ new Set();
+    for (const event of events) {
+      if (event.event !== "skill_loaded" || typeof event.skillId !== "string") continue;
+      const ts = Date.parse(event.ts);
+      if (!Number.isFinite(ts) || ts < start || ts > now + 6e4) continue;
+      if (filterProject && !sameProject(event.project, project)) continue;
+      const date = new Date(ts);
+      const dayIndex = (date.getDay() + 6) % 7;
+      const hour = date.getHours();
+      const key = localDayKey(date);
+      if (filterSlot && (dayIndex !== filterSlot.day || hour !== filterSlot.hour)) continue;
+      if (filterDay && key !== filterDay) continue;
+      const trigger = event.trigger === "manual" ? "manual" : "auto";
+      const skill = skillsById[event.skillId];
+      const bodyTokens = Number(skill?.bodyTokens) || 0;
+      const entry = bySkill.get(event.skillId) || {
+        id: event.skillId,
+        total: 0,
+        auto: 0,
+        manual: 0,
+        lastUsed: 0,
+        estTokens: 0
+      };
+      entry.total += 1;
+      if (trigger === "manual") entry.manual += 1;
+      else entry.auto += 1;
+      entry.lastUsed = Math.max(entry.lastUsed, ts);
+      entry.estTokens = entry.total * bodyTokens;
+      bySkill.set(event.skillId, entry);
+      totalLoads += 1;
+      if (trigger === "manual") manualCount += 1;
+      else autoCount += 1;
+      if (event.project) projectSet.add(event.project);
+      heatmap[dayIndex][hour] += 1;
+      if (key in daily) daily[key] += 1;
+    }
+    const ranking = [...bySkill.values()].sort((a, b) => b.total - a.total || a.id.localeCompare(b.id));
+    return {
+      rangeDays,
+      scope,
+      project,
+      totalLoads,
+      autoCount,
+      manualCount,
+      ranking,
+      topSkills: ranking.slice(0, 10),
+      bySkill,
+      heatmap,
+      trend: dayKeys.map((key) => ({ day: key, count: daily[key] })),
+      projects: [...projectSet].sort(),
+      generatedAt: now,
+      endDate: end
+    };
+  }
+
+  // src/application/project-service.js
+  function hashString(value) {
+    let hash = 2166136261;
+    for (let i = 0; i < value.length; i++) {
+      hash ^= value.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return (hash >>> 0).toString(16).padStart(8, "0");
+  }
+  function consentKey(directory) {
+    return `consent:${hashString(normalizeProjectPath(directory))}`;
+  }
+  async function findConfigPath(host2) {
+    for (const p of [".opencode/opencode.jsonc", ".opencode/opencode.json"]) {
+      try {
+        const info = await host2.stat(p);
+        if (info.kind === "file") return p;
+      } catch {
+      }
+    }
+    return ".opencode/opencode.json";
+  }
+  async function readProjectConfig(host2) {
+    const path = await findConfigPath(host2);
+    let text = emptyConfigText();
+    let exists = false;
+    try {
+      const { content } = await host2.readFile(path);
+      text = content;
+      exists = true;
+    } catch (error) {
+      if (error?.code !== "NOT_FOUND") throw error;
+    }
+    let config;
+    try {
+      config = parseConfigText(text);
+    } catch (error) {
+      if (!exists) config = { $schema: "https://opencode.ai/config.json" };
+      else throw error;
+    }
+    return { path, text, config };
+  }
+  async function persistProjectConfig(host2, state2, nextActive, managedExternal, removeRuleIds = []) {
+    const projectConfig = await readProjectConfig(host2);
+    const bankIds = state2.skills.map((s) => s.id);
+    const managedIds = [.../* @__PURE__ */ new Set([...bankIds, ...managedExternal])];
+    const nextConfig = buildNextConfig(
+      projectConfig.config,
+      state2.bankPath,
+      [...nextActive],
+      managedIds,
+      removeRuleIds
+    );
+    const nextText = applyConfigEdits(projectConfig.text, nextConfig);
+    await host2.writeFile(projectConfig.path, nextText);
+    return { path: projectConfig.path, text: nextText, config: parseConfigText(nextText) };
+  }
+  async function loadConsent(host2, directory) {
+    if (!directory) return /* @__PURE__ */ new Set();
+    try {
+      const saved = await host2.storage.get(consentKey(directory));
+      if (Array.isArray(saved)) return new Set(saved.filter((id) => typeof id === "string"));
+    } catch {
+    }
+    return /* @__PURE__ */ new Set();
+  }
+  async function saveConsent(host2, directory, ids) {
+    if (!directory) return;
+    try {
+      await host2.storage.set(consentKey(directory), [...ids]);
+    } catch {
+    }
   }
 
   // node_modules/yaml/browser/dist/nodes/identity.js
@@ -10401,7 +10618,7 @@ ${end.comment}` : end.comment;
     return doc.toJS(Object.assign({ reviver: _reviver }, options));
   }
 
-  // src/bank.js
+  // src/domain/skills.js
   function tokens(text) {
     return Math.max(1, Math.round(String(text).length / 4));
   }
@@ -10417,6 +10634,92 @@ ${end.comment}` : end.comment;
     }
     return { fm, body: raw.slice(match[0].length) };
   }
+  function skillFromContent(raw, id, meta = {}) {
+    const { fm, body } = splitFrontmatter(raw);
+    const description = typeof fm.description === "string" ? fm.description : "";
+    const name = typeof fm.name === "string" ? fm.name : id;
+    return {
+      id,
+      name,
+      description,
+      descriptionTokens: tokens(`${id}
+${description}`),
+      bodyTokens: tokens(body),
+      category: typeof meta.category === "string" && meta.category ? meta.category : "otros",
+      license: typeof meta.license === "string" ? meta.license : "",
+      origin: typeof meta.origin === "string" ? meta.origin : "",
+      tip: typeof meta.tip === "string" ? meta.tip : "",
+      broken: description.length > 1024 || !description,
+      missingDescription: !description
+    };
+  }
+  function categories(skills) {
+    const counts = /* @__PURE__ */ new Map();
+    for (const skill of skills) {
+      const cat = skill.category || "otros";
+      counts.set(cat, (counts.get(cat) || 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  }
+  function filteredSkills(state2) {
+    const query = state2.query.trim().toLowerCase();
+    const list = state2.skills.filter((skill) => {
+      if (state2.stateFilter === "active" && !state2.active.has(skill.id)) return false;
+      if (state2.stateFilter === "inactive" && state2.active.has(skill.id)) return false;
+      if (state2.categoryFilter !== "all" && (skill.category || "otros") !== state2.categoryFilter) return false;
+      if (!query) return true;
+      return skill.id.toLowerCase().includes(query) || skill.name.toLowerCase().includes(query) || skill.description.toLowerCase().includes(query) || (skill.category || "").toLowerCase().includes(query);
+    });
+    if (state2.sort === "tokens") list.sort((a, b) => b.descriptionTokens - a.descriptionTokens || a.id.localeCompare(b.id));
+    else if (state2.sort === "active") {
+      list.sort((a, b) => Number(state2.active.has(b.id)) - Number(state2.active.has(a.id)) || a.id.localeCompare(b.id));
+    } else list.sort((a, b) => a.id.localeCompare(b.id));
+    return list;
+  }
+  function activeSkillList(state2) {
+    return state2.skills.filter((skill) => state2.active.has(skill.id));
+  }
+  function managedExternalSkills(state2) {
+    return state2.discovered.external.filter((skill) => state2.managedExternal.has(skill.id));
+  }
+  function allProjectSkills(state2) {
+    return [...state2.skills, ...managedExternalSkills(state2)];
+  }
+  function activeEntries(state2) {
+    return allProjectSkills(state2).filter((skill) => state2.active.has(skill.id));
+  }
+  function activeTokensFor(entries) {
+    return entries.reduce((sum, skill) => sum + (Number(skill.descriptionTokens) || 0), 0);
+  }
+  function budgetInfo(tokens2) {
+    if (tokens2 > 2e3) return { key: "bad", label: "Alto" };
+    if (tokens2 > 1e3) return { key: "warn", label: "Cerca del l\xEDmite" };
+    return { key: "ok", label: "\xD3ptimo" };
+  }
+  function selectedSkill(state2) {
+    return state2.skills.find((skill) => skill.id === state2.selectedId) || null;
+  }
+  function packageCoverage(state2, name) {
+    const pkg = state2.packages[name];
+    if (!pkg || !Array.isArray(pkg.skills)) return { active: 0, total: 0, ids: [] };
+    const valid = new Set(state2.skills.map((s) => s.id));
+    const ids = pkg.skills.filter((id) => typeof id === "string" && valid.has(id));
+    return { active: ids.filter((id) => state2.active.has(id)).length, total: ids.length, ids };
+  }
+  function skillUsageAllTime(events, id) {
+    let count = 0;
+    let last = 0;
+    for (const event of events) {
+      if (event.event === "skill_loaded" && event.skillId === id) {
+        count += 1;
+        const ts = Date.parse(event.ts);
+        if (Number.isFinite(ts)) last = Math.max(last, ts);
+      }
+    }
+    return { count, last };
+  }
+
+  // src/application/bank-service.js
   async function loadSkillContent(host2, bankPath, id) {
     const { content } = await host2.readFile(`${bankPath}/skills/${id}/SKILL.md`);
     return content;
@@ -10444,37 +10747,9 @@ ${end.comment}` : end.comment;
           const meta = catalog[entry.name] && typeof catalog[entry.name] === "object" ? catalog[entry.name] : {};
           try {
             const { content } = await host2.readFile(`${skillsDir}/${entry.name}/SKILL.md`);
-            const { fm, body } = splitFrontmatter(content);
-            const description = typeof fm.description === "string" ? fm.description : "";
-            const name = typeof fm.name === "string" ? fm.name : entry.name;
-            return {
-              id: entry.name,
-              name,
-              description,
-              descriptionTokens: tokens(`${entry.name}
-${description}`),
-              bodyTokens: tokens(body),
-              category: typeof meta.category === "string" && meta.category ? meta.category : "otros",
-              license: typeof meta.license === "string" ? meta.license : "",
-              origin: typeof meta.origin === "string" ? meta.origin : "",
-              tip: typeof meta.tip === "string" ? meta.tip : "",
-              broken: description.length > 1024,
-              missingDescription: !description
-            };
+            return skillFromContent(content, entry.name, meta);
           } catch {
-            return {
-              id: entry.name,
-              name: entry.name,
-              description: "",
-              descriptionTokens: 1,
-              bodyTokens: 1,
-              category: typeof meta.category === "string" && meta.category ? meta.category : "otros",
-              license: typeof meta.license === "string" ? meta.license : "",
-              origin: typeof meta.origin === "string" ? meta.origin : "",
-              tip: typeof meta.tip === "string" ? meta.tip : "",
-              broken: true,
-              missingDescription: true
-            };
+            return skillFromContent("", entry.name, meta);
           }
         })
       );
@@ -10493,9 +10768,9 @@ ${description}`),
     return { skills, packages };
   }
 
-  // src/discover.js
+  // src/application/discovery-service.js
   var DEFAULT_SOURCES = [".claude/skills", ".agents/skills", ".opencode/skills"];
-  function skillFromContent(raw, id, source, path) {
+  function skillFromContent2(raw, id, source, path) {
     const { fm, body } = splitFrontmatter(raw);
     const description = typeof fm.description === "string" ? fm.description : "";
     const name = typeof fm.name === "string" ? fm.name : id;
@@ -10527,7 +10802,7 @@ ${description}`),
         const filePath = `${sourcePath}/${entry.name}/SKILL.md`;
         try {
           const { content } = await host2.readFile(filePath);
-          map2.set(entry.name, skillFromContent(content, entry.name, sourceLabel, filePath));
+          map2.set(entry.name, skillFromContent2(content, entry.name, sourceLabel, filePath));
         } catch {
         }
       } else if (entry.kind === "file" && entry.name.toLowerCase().endsWith(".md")) {
@@ -10535,7 +10810,7 @@ ${description}`),
         const id = entry.name.replace(/\.md$/i, "");
         try {
           const { content } = await host2.readFile(`${sourcePath}/${entry.name}`);
-          map2.set(id, skillFromContent(content, id, sourceLabel, `${sourcePath}/${entry.name}`));
+          map2.set(id, skillFromContent2(content, id, sourceLabel, `${sourcePath}/${entry.name}`));
         } catch {
         }
       }
@@ -10573,43 +10848,11 @@ ${description}`),
     return { external, matched, unreadable };
   }
 
-  // src/usage.js
+  // src/application/usage-service.js
   var USAGE_DIR = "~/.opencode-skills-bank/usage";
   var PLUGIN_EVENTS_PATH = `${USAGE_DIR}/events-plugin.jsonl`;
   var EXT_EVENTS_PATH = `${USAGE_DIR}/events-extension.jsonl`;
   var BACKFILL_EVENTS_PATH = `${USAGE_DIR}/events-backfill.jsonl`;
-  var USAGE_RETENTION_DAYS = 90;
-  var MAX_EXT_EVENTS = 1500;
-  function normalizeProjectPath(value) {
-    return String(value || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
-  }
-  function sameProject(a, b) {
-    if (!a || !b) return false;
-    return normalizeProjectPath(a) === normalizeProjectPath(b);
-  }
-  function parseEventLines(text) {
-    const result = [];
-    for (const line of String(text || "").split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      try {
-        const event = JSON.parse(trimmed);
-        if (event && typeof event === "object" && typeof event.ts === "string" && typeof event.event === "string") {
-          result.push(event);
-        }
-      } catch {
-      }
-    }
-    return result;
-  }
-  function trimEvents(events, now = Date.now(), retentionDays = USAGE_RETENTION_DAYS, maxEvents = MAX_EXT_EVENTS) {
-    const minTs = now - retentionDays * 24 * 60 * 60 * 1e3;
-    const kept = events.filter((event) => {
-      const ts = Date.parse(event.ts);
-      return Number.isFinite(ts) && ts >= minTs;
-    }).sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
-    return kept.slice(Math.max(0, kept.length - maxEvents));
-  }
   async function readUsageEvents(host2) {
     const events = [];
     const errors = [];
@@ -10622,24 +10865,6 @@ ${description}`),
       }
     }
     return { events: dedupeEvents(events), errors };
-  }
-  function dedupeEvents(events) {
-    const seenCalls = /* @__PURE__ */ new Set();
-    const seenExact = /* @__PURE__ */ new Set();
-    const result = [];
-    for (const event of events) {
-      if (event.event === "skill_loaded" && typeof event.callId === "string" && event.callId) {
-        const key = `${event.callId}|${event.skillId}`;
-        if (seenCalls.has(key)) continue;
-        seenCalls.add(key);
-      } else {
-        const key = `${event.ts}|${event.event}|${event.project || ""}|${event.skillId || ""}|${event.trigger || ""}`;
-        if (seenExact.has(key)) continue;
-        seenExact.add(key);
-      }
-      result.push(event);
-    }
-    return result.sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
   }
   async function appendExtensionEvent(host2, event) {
     let existing = [];
@@ -10658,231 +10883,15 @@ ${description}`),
     await host2.writeFile(BACKFILL_EVENTS_PATH, "");
     await host2.writeFile(PLUGIN_EVENTS_PATH, "");
   }
-  function localDayKey(date) {
-    const y = date.getFullYear();
-    const m = String(date.getMonth() + 1).padStart(2, "0");
-    const d = String(date.getDate()).padStart(2, "0");
-    return `${y}-${m}-${d}`;
-  }
-  function aggregateUsage(events, options = {}) {
-    const {
-      skillsById = {},
-      project = null,
-      scope = "project",
-      rangeDays = 30,
-      now = Date.now(),
-      slot = null,
-      day = null
-    } = options;
-    const end = new Date(now);
-    const start = now - rangeDays * 24 * 60 * 60 * 1e3;
-    const filterProject = scope === "project" && project;
-    const filterSlot = slot && Number.isInteger(slot.day) && Number.isInteger(slot.hour) ? slot : null;
-    const filterDay = typeof day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null;
-    const bySkill = /* @__PURE__ */ new Map();
-    const heatmap = Array.from({ length: 7 }, () => Array(24).fill(0));
-    const trendDays = Math.min(Math.max(1, rangeDays), 30);
-    const dayKeys = [];
-    for (let i = trendDays - 1; i >= 0; i--) {
-      dayKeys.push(localDayKey(new Date(now - i * 24 * 60 * 60 * 1e3)));
-    }
-    const daily = Object.fromEntries(dayKeys.map((key) => [key, 0]));
-    let totalLoads = 0;
-    let autoCount = 0;
-    let manualCount = 0;
-    const projectSet = /* @__PURE__ */ new Set();
-    for (const event of events) {
-      if (event.event !== "skill_loaded" || typeof event.skillId !== "string") continue;
-      const ts = Date.parse(event.ts);
-      if (!Number.isFinite(ts) || ts < start || ts > now + 6e4) continue;
-      if (filterProject && !sameProject(event.project, project)) continue;
-      const date = new Date(ts);
-      const dayIndex = (date.getDay() + 6) % 7;
-      const hour = date.getHours();
-      const key = localDayKey(date);
-      if (filterSlot && (dayIndex !== filterSlot.day || hour !== filterSlot.hour)) continue;
-      if (filterDay && key !== filterDay) continue;
-      const trigger = event.trigger === "manual" ? "manual" : "auto";
-      const skill = skillsById[event.skillId];
-      const bodyTokens = Number(skill?.bodyTokens) || 0;
-      const entry = bySkill.get(event.skillId) || {
-        id: event.skillId,
-        total: 0,
-        auto: 0,
-        manual: 0,
-        lastUsed: 0,
-        estTokens: 0
-      };
-      entry.total += 1;
-      if (trigger === "manual") entry.manual += 1;
-      else entry.auto += 1;
-      entry.lastUsed = Math.max(entry.lastUsed, ts);
-      entry.estTokens = entry.total * bodyTokens;
-      bySkill.set(event.skillId, entry);
-      totalLoads += 1;
-      if (trigger === "manual") manualCount += 1;
-      else autoCount += 1;
-      if (event.project) projectSet.add(event.project);
-      heatmap[dayIndex][hour] += 1;
-      if (key in daily) daily[key] += 1;
-    }
-    const ranking = [...bySkill.values()].sort((a, b) => b.total - a.total || a.id.localeCompare(b.id));
-    return {
-      rangeDays,
-      scope,
-      project,
-      totalLoads,
-      autoCount,
-      manualCount,
-      ranking,
-      topSkills: ranking.slice(0, 10),
-      bySkill,
-      heatmap,
-      trend: dayKeys.map((key) => ({ day: key, count: daily[key] })),
-      projects: [...projectSet].sort(),
-      generatedAt: now,
-      endDate: end
-    };
+  async function requestHistoryImport(host2, bankPath) {
+    return host2.serviceRequest({
+      method: "POST",
+      path: "/backfill",
+      body: JSON.stringify({ bankPath })
+    });
   }
 
-  // src/main.js
-  var host = connectHost();
-  var DEFAULT_BANK = "~/Documents/opencode-skills";
-  var BUDGET_WARN = 1e3;
-  var BUDGET_BAD = 2e3;
-  var DAY_NAMES = ["Lun", "Mar", "Mi\xE9", "Jue", "Vie", "S\xE1b", "Dom"];
-  var els = {
-    project: document.querySelector("#project"),
-    helpBtn: document.querySelector("#helpBtn"),
-    helpClose: document.querySelector("#helpClose"),
-    bankBtn: document.querySelector("#bankBtn"),
-    bankClose: document.querySelector("#bankClose"),
-    refreshBtn: document.querySelector("#refreshBtn"),
-    bankPanel: document.querySelector("#bankPanel"),
-    bankPath: document.querySelector("#bankPath"),
-    bankError: document.querySelector("#bankError"),
-    saveBank: document.querySelector("#saveBank"),
-    reloadBank: document.querySelector("#reloadBank"),
-    helpPanel: document.querySelector("#helpPanel"),
-    configPathLabel: document.querySelector("#configPathLabel"),
-    error: document.querySelector("#error"),
-    errorTitle: document.querySelector("#errorTitle"),
-    errorText: document.querySelector("#errorText"),
-    errorDetails: document.querySelector("#errorDetails"),
-    errorCode: document.querySelector("#errorCode"),
-    errorRetry: document.querySelector("#errorRetry"),
-    errorDismiss: document.querySelector("#errorDismiss"),
-    projectNotice: document.querySelector("#projectNotice"),
-    compactSummary: document.querySelector("#compactSummary"),
-    cActive: document.querySelector("#cActive"),
-    cTotal: document.querySelector("#cTotal"),
-    cTokens: document.querySelector("#cTokens"),
-    cSavings: document.querySelector("#cSavings"),
-    cBudget: document.querySelector("#cBudget"),
-    cMeter: document.querySelector("#cMeter"),
-    cMeterWrap: document.querySelector("#cMeterWrap"),
-    kpis: document.querySelector("#kpis"),
-    kpiActive: document.querySelector("#kpiActive"),
-    kpiActiveSub: document.querySelector("#kpiActiveSub"),
-    kpiTokensCard: document.querySelector("#kpiTokensCard"),
-    kpiBudgetBadge: document.querySelector("#kpiBudgetBadge"),
-    kpiTokens: document.querySelector("#kpiTokens"),
-    kpiTokensSub: document.querySelector("#kpiTokensSub"),
-    kpiMeter: document.querySelector("#kpiMeter"),
-    kpiMeterWrap: document.querySelector("#kpiMeterWrap"),
-    kpiSavings: document.querySelector("#kpiSavings"),
-    kpiSavingsSub: document.querySelector("#kpiSavingsSub"),
-    kpiPackages: document.querySelector("#kpiPackages"),
-    kpiPackagesSub: document.querySelector("#kpiPackagesSub"),
-    compactTabs: document.querySelector("#compactTabs"),
-    expandedTabs: document.querySelector("#expandedTabs"),
-    ctabSkills: document.querySelector("#ctabSkills"),
-    ctabPackages: document.querySelector("#ctabPackages"),
-    ctabProject: document.querySelector("#ctabProject"),
-    etabProject: document.querySelector("#etabProject"),
-    managePane: document.querySelector("#managePane"),
-    sidebar: document.querySelector("#sidebar"),
-    packages: document.querySelector("#packages"),
-    packageCount: document.querySelector("#packageCount"),
-    search: document.querySelector("#search"),
-    stateFilters: document.querySelector("#stateFilters"),
-    categorySelect: document.querySelector("#categorySelect"),
-    sortSelect: document.querySelector("#sortSelect"),
-    resultCount: document.querySelector("#resultCount"),
-    bulkMenu: document.querySelector("#bulkMenu"),
-    activateVisible: document.querySelector("#activateVisible"),
-    deactivateVisible: document.querySelector("#deactivateVisible"),
-    deactivateAll: document.querySelector("#deactivateAll"),
-    undoBtn: document.querySelector("#undoBtn"),
-    list: document.querySelector("#list"),
-    detailPane: document.querySelector("#detailPane"),
-    closeDetail: document.querySelector("#closeDetail"),
-    detailBody: document.querySelector("#detailBody"),
-    packagesPane: document.querySelector("#packagesPane"),
-    packagesCompact: document.querySelector("#packagesCompact"),
-    projectPane: document.querySelector("#projectPane"),
-    projectContent: document.querySelector("#projectContent"),
-    usagePane: document.querySelector("#usagePane"),
-    usageContent: document.querySelector("#usageContent"),
-    confirmDialog: document.querySelector("#confirmDialog"),
-    confirmTitle: document.querySelector("#confirmTitle"),
-    confirmBody: document.querySelector("#confirmBody"),
-    confirmOk: document.querySelector("#confirmOk"),
-    confirmCancel: document.querySelector("#confirmCancel"),
-    toast: document.querySelector("#toast"),
-    toastMsg: document.querySelector("#toastMsg"),
-    toastAction: document.querySelector("#toastAction"),
-    toastClose: document.querySelector("#toastClose")
-  };
-  var state = {
-    directory: null,
-    surface: "page",
-    layout: "expanded",
-    bankPath: DEFAULT_BANK,
-    initialized: false,
-    loadedOnce: false,
-    uiLoaded: false,
-    loading: false,
-    saving: false,
-    invoking: false,
-    error: "",
-    errorTitle: "",
-    errorRetry: null,
-    compactTab: "skills",
-    expandedTab: "manage",
-    query: "",
-    stateFilter: "all",
-    categoryFilter: "all",
-    sort: "name",
-    selectedId: null,
-    detailOpen: false,
-    skills: [],
-    packages: {},
-    active: /* @__PURE__ */ new Set(),
-    managedExternal: /* @__PURE__ */ new Set(),
-    discovered: { external: [], matched: [], unreadable: [] },
-    configPath: ".opencode/opencode.json",
-    configText: "",
-    config: {},
-    previewCache: /* @__PURE__ */ new Map(),
-    previewId: null,
-    previewContent: "",
-    previewLoading: false,
-    previewError: "",
-    usageEvents: [],
-    usageErrors: [],
-    usageRange: 30,
-    usageScope: "project",
-    usageSlot: null,
-    usageDay: null,
-    usageLoading: false,
-    importing: false,
-    undo: null,
-    toastTimer: null,
-    toastActionHandler: null
-  };
-  var uiSaveTimer = null;
-  var pendingFocusKey = null;
+  // src/ui/format.js
   function formatTokens(n) {
     const value = Math.max(0, Number(n) || 0);
     if (value >= 1e3) return `~${new Intl.NumberFormat("es", { maximumFractionDigits: 1 }).format(value / 1e3)}k`;
@@ -10903,708 +10912,433 @@ ${description}`),
     return date.toLocaleDateString();
   }
   function errorText2(error) {
-    return error instanceof HostRequestError ? `${error.code}: ${error.message}` : error?.message || String(error);
-  }
-  function setError(message, options = {}) {
-    state.error = message || "";
-    state.errorTitle = options.title || "";
-    state.errorRetry = typeof options.onRetry === "function" ? options.onRetry : null;
-  }
-  function hideToast() {
-    if (state.toastTimer) clearTimeout(state.toastTimer);
-    state.toastTimer = null;
-    state.toastActionHandler = null;
-    els.toast.hidden = true;
-    els.toastAction.hidden = true;
-  }
-  function showToast(message, kind = "info", options = {}) {
-    if (state.toastTimer) clearTimeout(state.toastTimer);
-    state.toastMsg.textContent = message;
-    els.toast.dataset.kind = kind;
-    els.toast.setAttribute("role", kind === "error" ? "alert" : "status");
-    state.toastActionHandler = typeof options.onAction === "function" ? options.onAction : null;
-    if (options.actionLabel && state.toastActionHandler) {
-      els.toastAction.textContent = options.actionLabel;
-      els.toastAction.hidden = false;
-    } else {
-      els.toastAction.hidden = true;
+    if (error && typeof error === "object" && typeof error.code === "string" && typeof error.message === "string") {
+      return `${error.code}: ${error.message}`;
     }
-    els.toast.hidden = false;
-    const duration = options.duration || (kind === "error" ? 8e3 : 5e3);
-    state.toastTimer = setTimeout(hideToast, duration);
+    return error?.message || String(error);
   }
-  function confirmAction({ title, body, confirmLabel = "Confirmar", danger = false }) {
+
+  // src/ui/feedback.js
+  function setError(app2, message, options = {}) {
+    const { state: state2 } = app2;
+    state2.error = message || "";
+    state2.errorTitle = options.title || "";
+    state2.errorRetry = typeof options.onRetry === "function" ? options.onRetry : null;
+  }
+  function hideToast(app2) {
+    const { els: els2, state: state2 } = app2;
+    if (state2.toastTimer) clearTimeout(state2.toastTimer);
+    state2.toastTimer = null;
+    state2.toastActionHandler = null;
+    els2.toast.hidden = true;
+    els2.toastAction.hidden = true;
+  }
+  function showToast(app2, message, kind = "info", options = {}) {
+    const { els: els2, state: state2 } = app2;
+    if (state2.toastTimer) clearTimeout(state2.toastTimer);
+    els2.toastMsg.textContent = message;
+    els2.toast.dataset.kind = kind;
+    els2.toast.setAttribute("role", kind === "error" ? "alert" : "status");
+    state2.toastActionHandler = typeof options.onAction === "function" ? options.onAction : null;
+    if (options.actionLabel && state2.toastActionHandler) {
+      els2.toastAction.textContent = options.actionLabel;
+      els2.toastAction.hidden = false;
+    } else {
+      els2.toastAction.hidden = true;
+    }
+    els2.toast.hidden = false;
+    const duration = options.duration || (kind === "error" ? 8e3 : 5e3);
+    state2.toastTimer = setTimeout(() => hideToast(app2), duration);
+  }
+  function confirmAction(app2, { title, body, confirmLabel = "Confirmar", danger = false }) {
+    const { els: els2 } = app2;
     return new Promise((resolve) => {
-      els.confirmTitle.textContent = title;
-      els.confirmBody.textContent = body;
-      els.confirmOk.textContent = confirmLabel;
-      els.confirmOk.className = `btn ${danger ? "danger-solid" : "primary"}`;
-      els.confirmDialog.returnValue = "cancel";
+      els2.confirmTitle.textContent = title;
+      els2.confirmBody.textContent = body;
+      els2.confirmOk.textContent = confirmLabel;
+      els2.confirmOk.className = `btn ${danger ? "danger-solid" : "primary"}`;
+      els2.confirmDialog.returnValue = "cancel";
       const onClose = () => {
-        els.confirmDialog.removeEventListener("close", onClose);
-        resolve(els.confirmDialog.returnValue === "confirm");
+        els2.confirmDialog.removeEventListener("close", onClose);
+        resolve(els2.confirmDialog.returnValue === "confirm");
       };
-      els.confirmDialog.addEventListener("close", onClose);
-      if (typeof els.confirmDialog.showModal === "function") els.confirmDialog.showModal();
+      els2.confirmDialog.addEventListener("close", onClose);
+      if (typeof els2.confirmDialog.showModal === "function") els2.confirmDialog.showModal();
       else resolve(false);
     });
   }
-  function hashString(value) {
-    let hash = 2166136261;
-    for (let i = 0; i < value.length; i++) {
-      hash ^= value.charCodeAt(i);
-      hash = Math.imul(hash, 16777619);
-    }
-    return (hash >>> 0).toString(16).padStart(8, "0");
-  }
-  function consentKey(directory) {
-    return `consent:${hashString(normalizeProjectPath(directory))}`;
-  }
-  function saveUiState() {
-    if (uiSaveTimer) clearTimeout(uiSaveTimer);
-    uiSaveTimer = setTimeout(() => {
-      host.storage.set("uiState", {
-        compactTab: state.compactTab,
-        expandedTab: state.expandedTab,
-        query: state.query,
-        stateFilter: state.stateFilter,
-        categoryFilter: state.categoryFilter,
-        sort: state.sort,
-        selectedId: state.selectedId,
-        usageRange: state.usageRange,
-        usageScope: state.usageScope
-      }).catch(() => {
-      });
-    }, 250);
-  }
-  async function loadConsent(directory) {
-    if (!directory) return /* @__PURE__ */ new Set();
-    try {
-      const saved = await host.storage.get(consentKey(directory));
-      if (Array.isArray(saved)) return new Set(saved.filter((id) => typeof id === "string"));
-    } catch {
-    }
-    return /* @__PURE__ */ new Set();
-  }
-  async function saveConsent(directory, ids) {
-    if (!directory) return;
-    try {
-      await host.storage.set(consentKey(directory), [...ids]);
-    } catch {
-    }
-  }
-  async function findConfigPath() {
-    for (const p of [".opencode/opencode.jsonc", ".opencode/opencode.json"]) {
-      try {
-        const info = await host.stat(p);
-        if (info.kind === "file") return p;
-      } catch {
-      }
-    }
-    return ".opencode/opencode.json";
-  }
-  async function readProjectConfig() {
-    const path = await findConfigPath();
-    let text = emptyConfigText();
-    let exists = false;
-    try {
-      const { content } = await host.readFile(path);
-      text = content;
-      exists = true;
-    } catch (error) {
-      if (!(error instanceof HostRequestError) || error.code !== "NOT_FOUND") throw error;
-    }
-    let config;
-    try {
-      config = parseConfigText(text);
-    } catch (error) {
-      if (!exists) config = { $schema: "https://opencode.ai/config.json" };
-      else throw error;
-    }
-    return { path, text, config };
-  }
-  function categories() {
-    const counts = /* @__PURE__ */ new Map();
-    for (const skill of state.skills) {
-      const cat = skill.category || "otros";
-      counts.set(cat, (counts.get(cat) || 0) + 1);
-    }
-    return [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-  }
-  function filteredSkills() {
-    const query = state.query.trim().toLowerCase();
-    const list = state.skills.filter((skill) => {
-      if (state.stateFilter === "active" && !state.active.has(skill.id)) return false;
-      if (state.stateFilter === "inactive" && state.active.has(skill.id)) return false;
-      if (state.categoryFilter !== "all" && (skill.category || "otros") !== state.categoryFilter) return false;
-      if (!query) return true;
-      return skill.id.toLowerCase().includes(query) || skill.name.toLowerCase().includes(query) || skill.description.toLowerCase().includes(query) || (skill.category || "").toLowerCase().includes(query);
-    });
-    if (state.sort === "tokens") list.sort((a, b) => b.descriptionTokens - a.descriptionTokens || a.id.localeCompare(b.id));
-    else if (state.sort === "active") {
-      list.sort((a, b) => Number(state.active.has(b.id)) - Number(state.active.has(a.id)) || a.id.localeCompare(b.id));
-    } else list.sort((a, b) => a.id.localeCompare(b.id));
-    return list;
-  }
-  function activeSkillList() {
-    return state.skills.filter((skill) => state.active.has(skill.id));
-  }
-  function managedExternalSkills() {
-    return state.discovered.external.filter((skill) => state.managedExternal.has(skill.id));
-  }
-  function allProjectSkills() {
-    return [...state.skills, ...managedExternalSkills()];
-  }
-  function activeEntries() {
-    return allProjectSkills().filter((skill) => state.active.has(skill.id));
-  }
-  function activeTokensFor(entries) {
-    return entries.reduce((sum, skill) => sum + (Number(skill.descriptionTokens) || 0), 0);
-  }
-  function budgetInfo(tokens2) {
-    if (tokens2 > BUDGET_BAD) return { key: "bad", label: "Alto" };
-    if (tokens2 > BUDGET_WARN) return { key: "warn", label: "Cerca del l\xEDmite" };
-    return { key: "ok", label: "\xD3ptimo" };
-  }
-  function selectedSkill() {
-    return state.skills.find((skill) => skill.id === state.selectedId) || null;
-  }
-  function packageCoverage(name) {
-    const pkg = state.packages[name];
-    if (!pkg || !Array.isArray(pkg.skills)) return { active: 0, total: 0, ids: [] };
-    const valid = new Set(state.skills.map((s) => s.id));
-    const ids = pkg.skills.filter((id) => typeof id === "string" && valid.has(id));
-    return { active: ids.filter((id) => state.active.has(id)).length, total: ids.length, ids };
-  }
-  async function loadUsageRaw() {
-    state.usageLoading = true;
-    try {
-      const res = await readUsageEvents(host);
-      state.usageEvents = res.events;
-      state.usageErrors = res.errors;
-    } catch (error) {
-      state.usageErrors = [errorText2(error)];
-    } finally {
-      state.usageLoading = false;
-    }
-  }
-  async function importHistory() {
-    if (state.importing) return;
-    state.importing = true;
-    renderAll();
-    try {
-      const response = await host.serviceRequest({
-        method: "POST",
-        path: "/backfill",
-        body: JSON.stringify({ bankPath: state.bankPath })
-      });
-      let data = null;
-      try {
-        data = JSON.parse(response.body);
-      } catch {
-        data = null;
-      }
-      if (!data || data.ok === false || response.status >= 400) {
-        throw new Error(data?.error || `HTTP ${response.status}`);
-      }
-      await loadUsageRaw();
-      showToast(`Historial importado: ${data.imported} eventos de ${data.allowedSkills ?? "todas las"} skills del banco.`, "success");
-    } catch (error) {
-      const code = error instanceof HostRequestError ? error.code : "";
-      if (code === "NO_SERVICE") {
-        showToast(
-          "El servicio local no est\xE1 aprobado o no est\xE1 disponible. Activa el permiso \xABEjecutar un servicio local\xBB en Settings \u2192 Extensions.",
-          "error"
-        );
-      } else {
-        showToast(`No se pudo importar el historial: ${errorText2(error)}`, "error");
-      }
-    } finally {
-      state.importing = false;
-      renderAll();
-    }
-  }
-  async function loadAll() {
-    if (state.loading) return;
-    state.loading = true;
-    state.error = "";
-    renderAll();
-    try {
-      const saved = await host.storage.get("bankPath");
-      if (typeof saved === "string" && saved.trim()) {
-        try {
-          state.bankPath = normalizeBankPath(saved);
-        } catch {
-          state.bankPath = DEFAULT_BANK;
-        }
-      }
-      els.bankPath.value = state.bankPath;
-      const bank = await loadBank(host, state.bankPath);
-      state.skills = bank.skills;
-      state.packages = bank.packages;
-      state.previewCache.clear();
-      state.previewId = null;
-      state.previewContent = "";
-      state.previewError = "";
-      if (state.directory) {
-        const projectConfig = await readProjectConfig();
-        state.configPath = projectConfig.path;
-        state.configText = projectConfig.text;
-        state.config = projectConfig.config;
-        state.active = activeFromConfig(projectConfig.config);
-        state.managedExternal = await loadConsent(state.directory);
-        try {
-          state.discovered = await discoverProjectSkills(host, {
-            config: projectConfig.config,
-            bankPath: state.bankPath,
-            bankSkillIds: new Set(state.skills.map((s) => s.id))
-          });
-        } catch {
-          state.discovered = { external: [], matched: [], unreadable: [] };
-        }
-      } else {
-        state.active = /* @__PURE__ */ new Set();
-        state.managedExternal = /* @__PURE__ */ new Set();
-        state.discovered = { external: [], matched: [], unreadable: [] };
-        state.configPath = ".opencode/opencode.json";
-        state.configText = "";
-        state.config = {};
-      }
-      await loadUsageRaw();
-      if (state.categoryFilter !== "all" && !categories().some(([cat]) => cat === state.categoryFilter)) {
-        state.categoryFilter = "all";
-      }
-      const ids = new Set(state.skills.map((s) => s.id));
-      if (!state.selectedId || !ids.has(state.selectedId)) {
-        const firstActive = state.skills.find((skill) => state.active.has(skill.id));
-        state.selectedId = firstActive?.id || state.skills[0]?.id || null;
-      }
-      if (state.selectedId) void loadPreview(state.selectedId);
-    } catch (error) {
-      setError(errorText2(error), {
-        title: "No se pudo cargar el banco o la configuraci\xF3n",
-        onRetry: () => void loadAll()
-      });
-    } finally {
-      state.loading = false;
-      state.loadedOnce = true;
-      renderAll();
-    }
-  }
-  async function saveBankPath() {
-    if (state.saving) return;
-    state.saving = true;
-    state.error = "";
-    els.bankError.hidden = true;
-    try {
-      let next;
-      try {
-        next = normalizeBankPath(els.bankPath.value);
-      } catch (error) {
-        els.bankError.hidden = false;
-        els.bankError.textContent = errorText2(error);
-        els.bankPath.focus();
-        return;
-      }
-      const info = await host.stat(`${next}/skills`);
-      if (info.kind !== "directory") throw new Error(`No existe la carpeta ${next}/skills`);
-      await host.storage.set("bankPath", next);
-      state.bankPath = next;
-      showToast("Ruta del banco guardada.", "success");
-      closePanels();
-      await loadAll();
-    } catch (error) {
-      els.bankError.hidden = false;
-      els.bankError.textContent = errorText2(error);
-      els.bankPath.focus();
-    } finally {
-      state.saving = false;
-      renderAll();
-    }
-  }
-  async function persistActive(nextActive, options = {}) {
-    if (!state.directory) {
-      setError("Abre un proyecto para activar skills.", { title: "Sin proyecto abierto" });
-      renderAll();
-      return false;
-    }
-    if (state.saving) return false;
-    state.saving = true;
-    state.error = "";
-    state.errorTitle = "";
-    state.errorRetry = null;
-    const previous = new Set(state.active);
-    const previousManaged = new Set(state.managedExternal);
-    const managed = options.managedOverride || state.managedExternal;
-    renderAll();
-    try {
-      const projectConfig = await readProjectConfig();
-      const bankIds = state.skills.map((s) => s.id);
-      const managedIds = [.../* @__PURE__ */ new Set([...bankIds, ...managed])];
-      const nextConfig = buildNextConfig(
-        projectConfig.config,
-        state.bankPath,
-        [...nextActive],
-        managedIds,
-        options.removeRuleIds || []
-      );
-      const nextText = applyConfigEdits(projectConfig.text, nextConfig);
-      await host.writeFile(projectConfig.path, nextText);
-      state.configPath = projectConfig.path;
-      state.configText = nextText;
-      state.config = parseConfigText(nextText);
-      state.active = activeFromConfig(state.config);
-      if (options.managedOverride) {
-        state.managedExternal = new Set(managed);
-        await saveConsent(state.directory, state.managedExternal);
-      }
-      state.undo = options.clearUndo ? null : { active: previous, managed: previousManaged, selectedId: state.selectedId };
-      const count = activeEntries().length;
-      if (!options.silent) {
-        showToast(`Configuraci\xF3n aplicada: ${count} skill${count === 1 ? "" : "s"} activa${count === 1 ? "" : "s"}.`, "success", {
-          actionLabel: state.undo ? "Deshacer" : void 0,
-          onAction: state.undo ? () => undoActive() : void 0,
-          duration: 7e3
-        });
-      }
-      void appendExtensionEvent(host, {
-        ts: (/* @__PURE__ */ new Date()).toISOString(),
-        event: "active_changed",
-        project: state.directory,
-        activeIds: [...state.active]
-      }).catch(() => {
-      });
-      return true;
-    } catch (error) {
-      state.active = previous;
-      state.managedExternal = previousManaged;
-      setError(errorText2(error), { title: "No se pudo guardar la configuraci\xF3n del proyecto. No se aplic\xF3 ning\xFAn cambio." });
-      return false;
-    } finally {
-      state.saving = false;
-      renderAll();
-    }
-  }
-  async function toggleSkill(id, checked) {
-    const next = new Set(state.active);
-    if (checked) next.add(id);
-    else next.delete(id);
-    await persistActive(next);
-  }
-  async function setVisibleActive(active2) {
-    const visible = filteredSkills();
-    const next = new Set(state.active);
-    for (const skill of visible) {
-      if (active2) next.add(skill.id);
-      else next.delete(skill.id);
-    }
-    const changed = visible.some((skill) => state.active.has(skill.id) !== active2);
-    if (!changed) {
-      showToast(active2 ? "Todas las skills visibles ya est\xE1n activas." : "Todas las skills visibles ya est\xE1n inactivas.", "info");
-      return;
-    }
-    const ok = await persistActive(next, { silent: true });
-    if (ok) {
-      showToast(
-        `${active2 ? "Activadas" : "Desactivadas"} ${visible.length} skill${visible.length === 1 ? "" : "s"} visibles.`,
-        "success",
-        { actionLabel: "Deshacer", onAction: () => undoActive(), duration: 7e3 }
-      );
-    }
-  }
-  async function deactivateAll() {
-    const active2 = activeEntries();
-    if (!active2.length) return;
-    const okConfirm = await confirmAction({
-      title: "\xBFDesactivar todas las skills activas?",
-      body: `Se desactivar\xE1n ${active2.length} skill${active2.length === 1 ? "" : "s"} (incluidas las externas gestionadas).
-Coste actual: ${formatTokens(activeTokensFor(active2))} tok/sesi\xF3n.`,
-      confirmLabel: "Desactivar todas",
-      danger: true
-    });
-    if (!okConfirm) return;
-    const ok = await persistActive(/* @__PURE__ */ new Set(), { silent: true });
-    if (ok) {
-      showToast("Todas las skills quedaron inactivas.", "success", {
-        actionLabel: "Deshacer",
-        onAction: () => undoActive(),
-        duration: 7e3
-      });
-    }
-  }
-  async function undoActive() {
-    if (!state.undo) return;
-    const snapshot = state.undo;
-    const targetActive = new Set(snapshot.active);
-    const targetManaged = new Set(snapshot.managed);
-    const ok = await persistActive(targetActive, {
-      clearUndo: true,
-      managedOverride: targetManaged,
-      silent: true
-    });
-    if (ok) showToast("Cambios deshechos.", "success");
-  }
-  async function applyPackage(name, mode) {
-    const pkg = state.packages[name];
-    if (!pkg || !Array.isArray(pkg.skills)) return;
-    const validIds = new Set(state.skills.map((s) => s.id));
-    const ids = pkg.skills.filter((id) => typeof id === "string" && validIds.has(id));
-    if (!ids.length) return;
-    const bankIds = new Set(state.skills.map((s) => s.id));
-    const currentBankActive = state.skills.filter((s) => state.active.has(s.id));
-    let next;
-    if (mode === "replace") {
-      const targetSet = new Set(ids);
-      const removed = currentBankActive.filter((s) => !targetSet.has(s.id));
-      const added = state.skills.filter((s) => targetSet.has(s.id) && !state.active.has(s.id));
-      if (!removed.length && !added.length) {
-        showToast(`El paquete \xAB${name}\xBB ya est\xE1 activo completo.`, "info");
-        return;
-      }
-      const externalActive = managedExternalSkills().filter((s) => state.active.has(s.id));
-      const before = activeTokensFor([...currentBankActive, ...externalActive]);
-      const after = activeTokensFor([...state.skills.filter((s) => targetSet.has(s.id)), ...externalActive]);
-      const delta = after - before;
-      const okConfirm = await confirmAction({
-        title: `\xBFReemplazar las skills activas del banco por \xAB${name}\xBB?`,
-        body: `Se desactivar\xE1n ${removed.length} skill${removed.length === 1 ? "" : "s"} del banco y se activar\xE1n ${added.length}.
-Coste estimado: ${formatTokens(after)} tok/sesi\xF3n (antes ${formatTokens(before)}; ${delta >= 0 ? "+" : "\u2212"}${formatTokens(Math.abs(delta))}).
-Las skills externas gestionadas no se modifican.`,
-        confirmLabel: "Reemplazar"
-      });
-      if (!okConfirm) return;
-      next = new Set([...state.active].filter((id) => !bankIds.has(id)));
-      for (const id of ids) next.add(id);
-    } else {
-      next = /* @__PURE__ */ new Set([...state.active, ...ids]);
-    }
-    const ok = await persistActive(next, { silent: true });
-    if (ok) {
-      showToast(`Paquete \xAB${name}\xBB ${mode === "replace" ? "aplicado" : "sumado"}.`, "success", {
-        actionLabel: "Deshacer",
-        onAction: () => undoActive(),
-        duration: 7e3
-      });
-    }
-  }
-  async function permitExternal(id) {
-    const nextManaged = new Set(state.managedExternal);
-    nextManaged.add(id);
-    const ok = await persistActive(new Set(state.active), { managedOverride: nextManaged, silent: true });
-    if (ok) {
-      showToast(`Gesti\xF3n permitida para \xAB${id}\xBB. Queda inactiva (0 tokens); act\xEDvala con el switch.`, "success", {
-        actionLabel: "Deshacer",
-        onAction: () => undoActive(),
-        duration: 7e3
-      });
-    }
-  }
-  async function revokeExternal(id) {
-    const okConfirm = await confirmAction({
-      title: `\xBFDejar de gestionar \xAB${id}\xBB?`,
-      body: "Se quitar\xE1n sus reglas allow/deny y dejar\xE1 de estar activa desde Skills Bank. La skill volver\xE1 a quedar disponible por defecto fuera del control del banco.\nNo se borra ning\xFAn archivo de la skill.",
-      confirmLabel: "Dejar de gestionar",
-      danger: true
-    });
-    if (!okConfirm) return;
-    const nextManaged = new Set(state.managedExternal);
-    nextManaged.delete(id);
-    const nextActive = new Set(state.active);
-    nextActive.delete(id);
-    const ok = await persistActive(nextActive, { managedOverride: nextManaged, removeRuleIds: [id], silent: true });
-    if (ok) {
-      showToast(`\xAB${id}\xBB ya no es gestionada por Skills Bank.`, "success", {
-        actionLabel: "Deshacer",
-        onAction: () => undoActive(),
-        duration: 7e3
-      });
-    }
-  }
-  async function toggleExternal(id, checked) {
-    const next = new Set(state.active);
-    if (checked) next.add(id);
-    else next.delete(id);
-    await persistActive(next);
-  }
-  async function loadPreview(id) {
-    if (state.previewCache.has(id)) {
-      state.previewId = id;
-      state.previewContent = state.previewCache.get(id);
-      state.previewLoading = false;
-      state.previewError = "";
-      renderDetail();
-      return;
-    }
-    state.previewId = id;
-    state.previewContent = "";
-    state.previewLoading = true;
-    state.previewError = "";
-    renderDetail();
-    try {
-      const content = await loadSkillContent(host, state.bankPath, id);
-      state.previewCache.set(id, content);
-      if (state.selectedId === id && state.previewId === id) {
-        state.previewContent = content;
-        state.previewLoading = false;
-        state.previewError = "";
-      }
-    } catch (error) {
-      if (state.selectedId === id && state.previewId === id) {
-        state.previewLoading = false;
-        state.previewError = errorText2(error);
-      }
-    }
-    if (state.selectedId === id) renderDetail();
-  }
-  function selectSkill(id) {
-    state.selectedId = id;
-    state.detailOpen = true;
-    state.previewId = id;
-    state.previewContent = "";
-    state.previewLoading = true;
-    state.previewError = "";
-    if (state.layout === "compact") pendingFocusKey = "detail-close";
-    saveUiState();
-    renderAll();
-    void loadPreview(id);
-  }
-  function closeDetail() {
-    state.detailOpen = false;
-    els.detailPane.classList.remove("open");
-    if (state.layout === "compact" && state.selectedId) pendingFocusKey = `row:${state.selectedId}`;
-    renderAll();
-  }
-  async function invokeSkill(skill) {
-    if (state.invoking) return;
-    state.invoking = true;
-    state.error = "";
-    state.errorTitle = "";
-    state.errorRetry = null;
-    renderDetail();
-    try {
-      if (!state.directory) throw new Error("Abre un proyecto y una sesi\xF3n para invocar una skill.");
-      const content = await loadSkillContent(host, state.bankPath, skill.id);
-      const { body } = splitFrontmatter(content);
-      const header = `[Skill "${skill.id}" invocada bajo demanda desde el banco personal]
-Directorio base de esta skill: ${state.bankPath}/skills/${skill.id}
-Usa ese directorio como base para cualquier archivo relativo referenciado por la skill.
-
-`;
-      let text = header + body.trim();
-      if (text.length > 14e3) {
-        text = header + `Lee y aplica las instrucciones completas de la skill desde:
-${state.bankPath}/skills/${skill.id}/SKILL.md
-
-Resumen/descripcion: ${skill.description}`;
-      }
-      await host.compose({ text, mode: "replace" });
-      try {
-        await appendExtensionEvent(host, {
-          ts: (/* @__PURE__ */ new Date()).toISOString(),
-          event: "skill_loaded",
-          project: state.directory,
-          skillId: skill.id,
-          trigger: "manual"
-        });
-        await loadUsageRaw();
-      } catch {
-      }
-      showToast(`Invocaci\xF3n de \xAB${skill.id}\xBB colocada en el chat. Pulsa enviar para aplicarla.`, "success");
-    } catch (error) {
-      setError(errorText2(error), { title: "No se pudo invocar la skill" });
-    } finally {
-      state.invoking = false;
-      renderAll();
-    }
-  }
-  async function copyId(skill) {
-    try {
-      await host.writeClipboard(skill.id);
-      showToast(`ID copiado: ${skill.id}`, "success");
-    } catch (error) {
-      showToast(`No se pudo copiar: ${errorText2(error)}`, "error");
-    }
-  }
-  function updateLayout(surface) {
-    state.surface = surface || state.surface;
-    const compact = state.surface === "panel" || window.matchMedia("(max-width: 1024px)").matches;
-    const next = compact ? "compact" : "expanded";
-    const changed = state.layout !== next;
-    state.layout = next;
-    document.body.dataset.layout = next;
-    return changed;
-  }
-  function renderVisibility() {
-    const compact = state.layout === "compact";
-    document.body.dataset.layout = state.layout;
-    els.compactSummary.hidden = !compact;
-    els.compactTabs.hidden = !compact;
-    els.kpis.hidden = compact;
-    els.expandedTabs.hidden = compact;
-    els.projectNotice.hidden = Boolean(state.directory);
-    const showManage = compact ? state.compactTab === "skills" : state.expandedTab === "manage";
-    els.managePane.hidden = !showManage;
-    els.packagesPane.hidden = !(compact && state.compactTab === "packages");
-    const showProject = compact ? state.compactTab === "project" : state.expandedTab === "project";
-    els.projectPane.hidden = !showProject;
-    const showUsage = compact ? state.compactTab === "usage" : state.expandedTab === "usage";
-    els.usagePane.hidden = !showUsage;
-    const detailOpen = compact && showManage && state.detailOpen;
-    els.detailPane.classList.toggle("open", detailOpen);
-    const content = els.managePane.querySelector(".content");
-    if (detailOpen) {
-      els.detailPane.setAttribute("role", "dialog");
-      els.detailPane.setAttribute("aria-modal", "true");
-      els.detailPane.setAttribute("aria-labelledby", "detailTitle");
-      content.inert = true;
-      els.sidebar.inert = true;
-    } else {
-      els.detailPane.removeAttribute("role");
-      els.detailPane.removeAttribute("aria-modal");
-      els.detailPane.removeAttribute("aria-labelledby");
-      content.inert = false;
-      els.sidebar.inert = false;
-    }
-    for (const btn of els.compactTabs.querySelectorAll("[data-ctab]")) {
-      const active2 = btn.dataset.ctab === state.compactTab;
-      btn.classList.toggle("active", active2);
-      if (active2) btn.setAttribute("aria-current", "page");
-      else btn.removeAttribute("aria-current");
-    }
-    for (const btn of els.expandedTabs.querySelectorAll("[data-etab]")) {
-      const active2 = btn.dataset.etab === state.expandedTab;
-      btn.classList.toggle("active", active2);
-      if (active2) btn.setAttribute("aria-current", "page");
-      else btn.removeAttribute("aria-current");
-    }
-  }
-  function renderError() {
-    if (state.error) {
-      els.error.hidden = false;
-      els.errorTitle.textContent = state.errorTitle || "No se pudo completar la acci\xF3n";
-      const match = /^([A-Z_]+):\s*(.*)$/.exec(state.error);
+  function renderError(app2) {
+    const { els: els2, state: state2 } = app2;
+    if (state2.error) {
+      els2.error.hidden = false;
+      els2.errorTitle.textContent = state2.errorTitle || "No se pudo completar la acci\xF3n";
+      const match = /^([A-Z_]+):\s*(.*)$/.exec(state2.error);
       if (match) {
-        els.errorText.textContent = match[2];
-        els.errorDetails.hidden = false;
-        els.errorCode.textContent = match[1];
+        els2.errorText.textContent = match[2];
+        els2.errorDetails.hidden = false;
+        els2.errorCode.textContent = match[1];
       } else {
-        els.errorText.textContent = state.error;
-        els.errorDetails.hidden = true;
-        els.errorCode.textContent = "";
+        els2.errorText.textContent = state2.error;
+        els2.errorDetails.hidden = true;
+        els2.errorCode.textContent = "";
       }
-      els.errorRetry.hidden = !state.errorRetry;
-      els.errorRetry.onclick = state.errorRetry || null;
+      els2.errorRetry.hidden = !state2.errorRetry;
+      els2.errorRetry.onclick = state2.errorRetry || null;
     } else {
-      els.error.hidden = true;
-      els.errorRetry.hidden = true;
-      els.errorRetry.onclick = null;
+      els2.error.hidden = true;
+      els2.errorRetry.hidden = true;
+      els2.errorRetry.onclick = null;
     }
   }
-  function renderKpis() {
-    const loadingInitial = state.loading && !state.loadedOnce;
-    const all = allProjectSkills();
+  function openPanel(app2, name) {
+    const { els: els2 } = app2;
+    const isBank = name === "bank";
+    const open = isBank ? els2.bankPanel.hidden : els2.helpPanel.hidden;
+    closePanels(app2, false);
+    if (!open) return;
+    if (isBank) {
+      els2.bankPanel.hidden = false;
+      els2.bankBtn.setAttribute("aria-expanded", "true");
+      els2.bankError.hidden = true;
+      els2.bankPath.focus();
+      els2.bankPath.select();
+    } else {
+      els2.helpPanel.hidden = false;
+      els2.helpBtn.setAttribute("aria-expanded", "true");
+      els2.helpClose.focus();
+    }
+  }
+  function closePanels(app2, restoreFocus = true) {
+    const { els: els2 } = app2;
+    const wasBank = !els2.bankPanel.hidden;
+    const wasHelp = !els2.helpPanel.hidden;
+    els2.bankPanel.hidden = true;
+    els2.helpPanel.hidden = true;
+    els2.bankBtn.setAttribute("aria-expanded", "false");
+    els2.helpBtn.setAttribute("aria-expanded", "false");
+    if (restoreFocus) {
+      if (wasBank) els2.bankBtn.focus();
+      else if (wasHelp) els2.helpBtn.focus();
+    }
+  }
+  function closeTransient(app2) {
+    const { state: state2, els: els2 } = app2;
+    if (els2.bulkMenu.open) {
+      els2.bulkMenu.open = false;
+      return true;
+    }
+    if (!els2.bankPanel.hidden || !els2.helpPanel.hidden) {
+      closePanels(app2, true);
+      return true;
+    }
+    if (state2.layout === "compact" && state2.detailOpen) {
+      app2.actions.closeDetail();
+      return true;
+    }
+    if (!els2.toast.hidden) {
+      hideToast(app2);
+      return true;
+    }
+    return false;
+  }
+  function initStaticFocusKeys(app2) {
+    const { els: els2 } = app2;
+    const pairs2 = [
+      [els2.search, "search"],
+      [els2.categorySelect, "category"],
+      [els2.sortSelect, "sort"],
+      [els2.bankPath, "bank-path"],
+      [els2.saveBank, "bank-save"],
+      [els2.reloadBank, "bank-reload"],
+      [els2.refreshBtn, "refresh"],
+      [els2.bankBtn, "bank-btn"],
+      [els2.helpBtn, "help-btn"],
+      [els2.bankClose, "bank-close"],
+      [els2.helpClose, "help-close"],
+      [els2.closeDetail, "close-detail"],
+      [els2.undoBtn, "undo"],
+      [els2.activateVisible, "bulk-activate"],
+      [els2.deactivateVisible, "bulk-deactivate"],
+      [els2.deactivateAll, "bulk-deactivate-all"]
+    ];
+    for (const [el2, key] of pairs2) if (el2) el2.dataset.focusKey = key;
+  }
+
+  // src/ui/render-skills.js
+  function renderList(app2) {
+    const { state: state2, els: els2 } = app2;
+    const filtered = filteredSkills(state2);
+    const total = state2.skills.length;
+    els2.resultCount.textContent = filtered.length === total ? `${total} skills` : `${filtered.length} de ${total} skills`;
+    els2.list.innerHTML = "";
+    if (state2.loading) {
+      els2.list.setAttribute("aria-busy", "true");
+      for (let i = 0; i < 5; i++) {
+        const sk = document.createElement("div");
+        sk.className = "skeleton skeleton-row";
+        els2.list.appendChild(sk);
+      }
+      return;
+    }
+    els2.list.removeAttribute("aria-busy");
+    if (!filtered.length) {
+      const empty = document.createElement("div");
+      empty.className = "list-empty";
+      const strong = document.createElement("strong");
+      const text = document.createElement("span");
+      if (total) {
+        strong.textContent = "Sin resultados";
+        const q = state2.query.trim() ? ` para \xAB${state2.query.trim()}\xBB` : "";
+        text.textContent = `Ninguna skill coincide${q} con los filtros actuales.`;
+        const clear = document.createElement("button");
+        clear.type = "button";
+        clear.className = "btn small";
+        clear.textContent = "Limpiar b\xFAsqueda y filtros";
+        clear.addEventListener("click", () => app2.actions.clearFilters());
+        empty.append(strong, text, clear);
+      } else {
+        strong.textContent = "Este banco a\xFAn no tiene skills";
+        text.textContent = "Revisa que la ruta contenga skills/, packages.json y catalog.json.";
+        const review = document.createElement("button");
+        review.type = "button";
+        review.className = "btn small";
+        review.textContent = "Revisar ruta del banco";
+        review.addEventListener("click", () => app2.actions.openPanel("bank"));
+        empty.append(strong, text, review);
+      }
+      els2.list.appendChild(empty);
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const skill of filtered) {
+      const active2 = state2.active.has(skill.id);
+      const selected = state2.selectedId === skill.id;
+      const row = document.createElement("div");
+      row.className = `skill-row${active2 ? " is-active" : " is-inactive"}${selected ? " is-selected" : ""}`;
+      row.setAttribute("role", "listitem");
+      row.dataset.skillId = skill.id;
+      const main = document.createElement("button");
+      main.type = "button";
+      main.className = "skill-main";
+      main.dataset.focusKey = `row:${skill.id}`;
+      if (selected) main.setAttribute("aria-current", "true");
+      main.addEventListener("click", () => app2.actions.selectSkill(skill.id));
+      const top = document.createElement("span");
+      top.className = "skill-top";
+      const idEl = document.createElement("span");
+      idEl.className = "skill-id";
+      idEl.textContent = skill.id;
+      const catBadge = document.createElement("span");
+      catBadge.className = "badge cat";
+      catBadge.textContent = skill.category || "otros";
+      const tokenBadge = document.createElement("span");
+      tokenBadge.className = "badge tok";
+      tokenBadge.textContent = formatTokens(skill.descriptionTokens);
+      tokenBadge.title = "Tokens estimados de nombre + descripci\xF3n por sesi\xF3n";
+      top.append(idEl, catBadge, tokenBadge);
+      if (skill.broken) {
+        const warn2 = document.createElement("span");
+        warn2.className = "badge warn";
+        warn2.textContent = skill.missingDescription ? "sin descripci\xF3n" : ">1024";
+        warn2.title = "Revisa el frontmatter de esta skill";
+        top.appendChild(warn2);
+      }
+      const desc = document.createElement("span");
+      desc.className = "skill-desc";
+      desc.textContent = skill.description || "(sin descripci\xF3n)";
+      main.append(top, desc);
+      const side = document.createElement("div");
+      side.className = "skill-side";
+      const switchBtn = document.createElement("button");
+      switchBtn.type = "button";
+      switchBtn.className = `switch${active2 ? " on" : ""}`;
+      switchBtn.setAttribute("role", "switch");
+      switchBtn.setAttribute("aria-checked", String(active2));
+      switchBtn.setAttribute("aria-label", `${active2 ? "Desactivar" : "Activar"} ${skill.id}`);
+      switchBtn.title = active2 ? "Activa: visible para el modelo" : "Inactiva: oculta al modelo (0 tokens)";
+      switchBtn.dataset.focusKey = `switch:${skill.id}`;
+      switchBtn.disabled = state2.saving || !state2.directory;
+      switchBtn.addEventListener("click", () => app2.actions.toggleSkill(skill.id, !active2));
+      const tag = document.createElement("span");
+      tag.className = `state-tag${active2 ? " on" : ""}`;
+      tag.textContent = active2 ? "Activa" : "Inactiva";
+      side.append(switchBtn, tag);
+      row.append(main, side);
+      frag.appendChild(row);
+    }
+    els2.list.appendChild(frag);
+  }
+  function renderDetail(app2) {
+    const { state: state2, els: els2 } = app2;
+    els2.detailBody.innerHTML = "";
+    const skill = selectedSkill(state2);
+    if (!skill) {
+      const empty = document.createElement("div");
+      empty.className = "detail-empty";
+      empty.textContent = "Selecciona una skill para ver su detalle y su SKILL.md.";
+      els2.detailBody.appendChild(empty);
+      return;
+    }
+    const active2 = state2.active.has(skill.id);
+    const hero = document.createElement("header");
+    hero.className = "detail-hero";
+    const title = document.createElement("h2");
+    title.id = "detailTitle";
+    title.className = "detail-title";
+    title.textContent = skill.id;
+    const stateRow = document.createElement("div");
+    stateRow.className = "detail-state";
+    const statePill = document.createElement("span");
+    statePill.className = `status-pill ${active2 ? "ok" : "neutral"}`;
+    statePill.textContent = active2 ? "Activa" : "Inactiva";
+    const cost = document.createElement("span");
+    cost.className = "detail-cost";
+    cost.textContent = `${formatTokens(skill.descriptionTokens)}/sesi\xF3n \xB7 cuerpo ${formatTokens(skill.bodyTokens)}`;
+    cost.title = "Coste estimado de nombre + descripci\xF3n por sesi\xF3n y del cuerpo al invocarla";
+    const sw = document.createElement("button");
+    sw.type = "button";
+    sw.id = "detailSwitch";
+    sw.className = `switch${active2 ? " on" : ""}`;
+    sw.setAttribute("role", "switch");
+    sw.setAttribute("aria-checked", String(active2));
+    sw.setAttribute("aria-label", `${active2 ? "Desactivar" : "Activar"} ${skill.id}`);
+    sw.dataset.focusKey = "detail-switch";
+    sw.disabled = state2.saving || !state2.directory;
+    sw.addEventListener("click", () => app2.actions.toggleSkill(skill.id, !active2));
+    stateRow.append(statePill, cost, sw);
+    hero.append(title, stateRow);
+    els2.detailBody.appendChild(hero);
+    const desc = document.createElement("p");
+    desc.className = "detail-desc";
+    desc.textContent = skill.description || "(sin descripci\xF3n)";
+    els2.detailBody.appendChild(desc);
+    if (skill.broken) {
+      const warn2 = document.createElement("div");
+      warn2.className = "banner error";
+      warn2.textContent = skill.missingDescription ? "Esta skill no tiene descripci\xF3n en el frontmatter; no se anunciar\xE1 correctamente al modelo." : "La descripci\xF3n supera 1024 caracteres; OpenCode podr\xEDa omitirla o fallar al cargarla.";
+      els2.detailBody.appendChild(warn2);
+    }
+    const usage = skillUsageAllTime(state2.usageEvents, skill.id);
+    const dl = document.createElement("dl");
+    dl.className = "meta-grid";
+    const rows = [
+      ["Uso", usage.count ? `${usage.count} invocaci\xF3n${usage.count === 1 ? "" : "es"} \xB7 ${formatLastUsed(usage.last)}` : "Sin registros de uso"],
+      ["Categor\xEDa", skill.category || "otros"],
+      ["Licencia", skill.license || "\u2014"],
+      ["Origen", skill.origin || "\u2014"]
+    ];
+    if (skill.tip) rows.push(["Tip", skill.tip]);
+    rows.push(["Ruta", `${state2.bankPath}/skills/${skill.id}`]);
+    for (const [label, value] of rows) {
+      const dt = document.createElement("dt");
+      dt.textContent = label;
+      const dd = document.createElement("dd");
+      if (label === "Ruta") dd.className = "mono";
+      dd.textContent = value;
+      dl.append(dt, dd);
+    }
+    els2.detailBody.appendChild(dl);
+    const actions2 = document.createElement("div");
+    actions2.className = "detail-actions";
+    const invokeBtn = document.createElement("button");
+    invokeBtn.type = "button";
+    invokeBtn.className = "btn primary";
+    invokeBtn.textContent = state2.invoking ? "Invocando\u2026" : "Invocar en el chat";
+    invokeBtn.disabled = !state2.directory || state2.invoking;
+    invokeBtn.title = "Coloca las instrucciones de esta skill en el cuadro de chat sin enviarlas";
+    invokeBtn.addEventListener("click", () => app2.actions.invokeSkill(skill));
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "btn";
+    copyBtn.textContent = "Copiar ID";
+    copyBtn.addEventListener("click", () => app2.actions.copyId(skill));
+    actions2.append(invokeBtn, copyBtn);
+    els2.detailBody.appendChild(actions2);
+    const hint = document.createElement("p");
+    hint.className = "detail-hint";
+    hint.textContent = active2 ? "Activa: el modelo puede cargarla sola (~" + Math.max(0, skill.descriptionTokens) + " tok/sesi\xF3n). \xABInvocar\xBB la carga manualmente en el chat." : "Inactiva: 0 tokens y oculta al modelo. \xABInvocar\xBB coloca sus instrucciones en el cuadro de chat sin enviarlas.";
+    els2.detailBody.appendChild(hint);
+    const previewBlock = document.createElement("details");
+    previewBlock.className = "preview-block";
+    previewBlock.open = true;
+    const summary = document.createElement("summary");
+    summary.className = "section-label";
+    summary.textContent = "Vista previa \xB7 SKILL.md";
+    previewBlock.appendChild(summary);
+    if (state2.previewLoading && state2.previewId === skill.id) {
+      const loading = document.createElement("div");
+      loading.className = "hint";
+      loading.textContent = "Cargando SKILL.md...";
+      previewBlock.appendChild(loading);
+    } else if (state2.previewError && state2.previewId === skill.id) {
+      const err = document.createElement("div");
+      err.className = "banner error";
+      err.textContent = state2.previewError;
+      previewBlock.appendChild(err);
+    } else if (state2.previewId === skill.id) {
+      const pre = document.createElement("pre");
+      pre.className = "preview";
+      pre.textContent = state2.previewContent;
+      previewBlock.appendChild(pre);
+    }
+    els2.detailBody.appendChild(previewBlock);
+  }
+
+  // src/ui/shell.js
+  function renderVisibility(app2) {
+    const { state: state2, els: els2 } = app2;
+    const compact = state2.layout === "compact";
+    document.body.dataset.layout = state2.layout;
+    els2.compactSummary.hidden = !compact;
+    els2.compactTabs.hidden = !compact;
+    els2.kpis.hidden = compact;
+    els2.expandedTabs.hidden = compact;
+    els2.projectNotice.hidden = Boolean(state2.directory);
+    const showManage = compact ? state2.compactTab === "skills" : state2.expandedTab === "manage";
+    els2.managePane.hidden = !showManage;
+    els2.packagesPane.hidden = !(compact && state2.compactTab === "packages");
+    const showProject = compact ? state2.compactTab === "project" : state2.expandedTab === "project";
+    els2.projectPane.hidden = !showProject;
+    const showUsage = compact ? state2.compactTab === "usage" : state2.expandedTab === "usage";
+    els2.usagePane.hidden = !showUsage;
+    const detailOpen = compact && showManage && state2.detailOpen;
+    els2.detailPane.classList.toggle("open", detailOpen);
+    const content = els2.managePane.querySelector(".content");
+    if (detailOpen) {
+      els2.detailPane.setAttribute("role", "dialog");
+      els2.detailPane.setAttribute("aria-modal", "true");
+      els2.detailPane.setAttribute("aria-labelledby", "detailTitle");
+      content.inert = true;
+      els2.sidebar.inert = true;
+    } else {
+      els2.detailPane.removeAttribute("role");
+      els2.detailPane.removeAttribute("aria-modal");
+      els2.detailPane.removeAttribute("aria-labelledby");
+      content.inert = false;
+      els2.sidebar.inert = false;
+    }
+    for (const btn of els2.compactTabs.querySelectorAll("[data-ctab]")) {
+      const active2 = btn.dataset.ctab === state2.compactTab;
+      btn.classList.toggle("active", active2);
+      if (active2) btn.setAttribute("aria-current", "page");
+      else btn.removeAttribute("aria-current");
+    }
+    for (const btn of els2.expandedTabs.querySelectorAll("[data-etab]")) {
+      const active2 = btn.dataset.etab === state2.expandedTab;
+      btn.classList.toggle("active", active2);
+      if (active2) btn.setAttribute("aria-current", "page");
+      else btn.removeAttribute("aria-current");
+    }
+  }
+
+  // src/ui/render-overview.js
+  var BUDGET_BAD = 2e3;
+  function renderKpis(app2) {
+    const { state: state2, els: els2 } = app2;
+    const loadingInitial = state2.loading && !state2.loadedOnce;
+    const all = allProjectSkills(state2);
     const total = all.length;
-    const activeSkills = activeEntries();
+    const activeSkills = activeEntries(state2);
     const activeCount = activeSkills.length;
     const activeTokens = activeTokensFor(activeSkills);
     const totalTokens = activeTokensFor(all);
@@ -11612,115 +11346,146 @@ Resumen/descripcion: ${skill.description}`;
     const hiddenCount = Math.max(0, total - activeCount);
     const budget = budgetInfo(activeTokens);
     if (loadingInitial) {
-      els.kpiActive.textContent = "\u2014";
-      els.kpiActiveSub.textContent = "Cargando banco\u2026";
-      els.kpiTokens.textContent = "\u2014";
-      els.kpiTokensSub.textContent = "Cargando banco\u2026";
-      els.kpiSavings.textContent = "\u2014";
-      els.kpiSavingsSub.textContent = "";
-      els.kpiPackages.textContent = "\u2014";
-      els.kpiPackagesSub.textContent = "Cargando banco\u2026";
-      els.cActive.textContent = "\u2014";
-      els.cTotal.textContent = "\u2014";
-      els.cTokens.textContent = "Cargando banco\u2026";
-      els.cSavings.textContent = "\u2014";
-      els.cBudget.textContent = "Cargando\u2026";
-      els.cBudget.className = "status-pill neutral";
-      els.cMeter.style.width = "0%";
-      els.kpiBudgetBadge.textContent = "Cargando\u2026";
-      els.kpiBudgetBadge.className = "status-pill neutral";
-      els.kpiMeter.style.width = "0%";
+      els2.kpiActive.textContent = "\u2014";
+      els2.kpiActiveSub.textContent = "Cargando banco\u2026";
+      els2.kpiTokens.textContent = "\u2014";
+      els2.kpiTokensSub.textContent = "Cargando banco\u2026";
+      els2.kpiSavings.textContent = "\u2014";
+      els2.kpiSavingsSub.textContent = "";
+      els2.kpiPackages.textContent = "\u2014";
+      els2.kpiPackagesSub.textContent = "Cargando banco\u2026";
+      els2.cActive.textContent = "\u2014";
+      els2.cTotal.textContent = "\u2014";
+      els2.cTokens.textContent = "Cargando banco\u2026";
+      els2.cSavings.textContent = "\u2014";
+      els2.cBudget.textContent = "Cargando\u2026";
+      els2.cBudget.className = "status-pill neutral";
+      els2.cMeter.style.width = "0%";
+      els2.kpiBudgetBadge.textContent = "Cargando\u2026";
+      els2.kpiBudgetBadge.className = "status-pill neutral";
+      els2.kpiMeter.style.width = "0%";
       return;
     }
-    els.kpiActive.textContent = `${activeCount} de ${total}`;
-    const externalActive = managedExternalSkills().filter((s) => state.active.has(s.id)).length;
-    els.kpiActiveSub.textContent = state.directory ? externalActive ? `en este proyecto \xB7 ${externalActive} externa${externalActive === 1 ? "" : "s"} gestionada${externalActive === 1 ? "" : "s"}` : "en este proyecto" : "sin proyecto abierto";
-    els.kpiTokens.textContent = formatTokens(activeTokens);
-    els.kpiTokensSub.textContent = `Objetivo: \u22641.000 tok/sesi\xF3n (m\xE1x. 2.000)`;
-    els.kpiTokensCard.classList.remove("budget-ok", "budget-warn", "budget-bad");
-    els.kpiTokensCard.classList.add(`budget-${budget.key}`);
-    els.kpiBudgetBadge.textContent = budget.label;
-    els.kpiBudgetBadge.className = `status-pill ${budget.key}`;
+    els2.kpiActive.textContent = `${activeCount} de ${total}`;
+    const externalActive = managedExternalSkills(state2).filter((s) => state2.active.has(s.id)).length;
+    els2.kpiActiveSub.textContent = state2.directory ? externalActive ? `en este proyecto \xB7 ${externalActive} externa${externalActive === 1 ? "" : "s"} gestionada${externalActive === 1 ? "" : "s"}` : "en este proyecto" : "sin proyecto abierto";
+    els2.kpiTokens.textContent = formatTokens(activeTokens);
+    els2.kpiTokensSub.textContent = `Objetivo: \u22641.000 tok/sesi\xF3n (m\xE1x. 2.000)`;
+    els2.kpiTokensCard.classList.remove("budget-ok", "budget-warn", "budget-bad");
+    els2.kpiTokensCard.classList.add(`budget-${budget.key}`);
+    els2.kpiBudgetBadge.textContent = budget.label;
+    els2.kpiBudgetBadge.className = `status-pill ${budget.key}`;
     const pct = Math.min(100, Math.round(activeTokens / BUDGET_BAD * 100));
-    els.kpiMeter.style.width = `${pct}%`;
-    els.kpiMeterWrap.className = `meter ${budget.key === "ok" ? "" : budget.key}`;
-    els.kpiMeterWrap.setAttribute("aria-valuenow", String(activeTokens));
-    els.kpiMeterWrap.setAttribute("aria-valuetext", `${formatTokens(activeTokens)} de ${BUDGET_BAD} tok/sesi\xF3n (${budget.label})`);
-    els.kpiSavings.textContent = formatTokens(savings);
-    els.kpiSavingsSub.textContent = `frente a ${formatTokens(totalTokens)} del banco \xB7 ${hiddenCount} inactiva${hiddenCount === 1 ? "" : "s"}`;
-    const packageNames = Object.keys(state.packages);
-    const inUse = packageNames.filter((name) => packageCoverage(name).active > 0).length;
-    els.kpiPackages.textContent = String(packageNames.length);
-    els.kpiPackagesSub.textContent = `${inUse} de ${packageNames.length} con skills activas`;
-    els.cActive.textContent = String(activeCount);
-    els.cTotal.textContent = String(total);
-    els.cTokens.textContent = `${formatTokens(activeTokens)} tok/sesi\xF3n`;
-    els.cSavings.textContent = `ahorro estimado ${formatTokens(savings)} \xB7 frente a ${formatTokens(totalTokens)}`;
-    els.cBudget.textContent = budget.label;
-    els.cBudget.className = `status-pill ${budget.key}`;
-    els.cMeter.style.width = `${pct}%`;
-    els.cMeter.className = budget.key === "ok" ? "" : budget.key;
-    els.cMeterWrap.className = `meter ${budget.key === "ok" ? "" : budget.key}`;
-    els.cMeterWrap.setAttribute("aria-valuenow", String(activeTokens));
-    els.cMeterWrap.setAttribute("aria-valuetext", `${formatTokens(activeTokens)} de ${BUDGET_BAD} tok/sesi\xF3n (${budget.label})`);
-    els.ctabSkills.textContent = String(total);
-    els.ctabPackages.textContent = String(packageNames.length);
-    const externalCount = state.discovered.external.length;
-    els.ctabProject.textContent = externalCount ? String(externalCount) : "";
-    els.etabProject.textContent = externalCount ? String(externalCount) : "";
-    els.configPathLabel.textContent = state.configPath;
-    els.bankBtn.title = `Ruta del banco: ${state.bankPath}`;
+    els2.kpiMeter.style.width = `${pct}%`;
+    els2.kpiMeterWrap.className = `meter ${budget.key === "ok" ? "" : budget.key}`;
+    els2.kpiMeterWrap.setAttribute("aria-valuenow", String(activeTokens));
+    els2.kpiMeterWrap.setAttribute("aria-valuetext", `${formatTokens(activeTokens)} de ${BUDGET_BAD} tok/sesi\xF3n (${budget.label})`);
+    els2.kpiSavings.textContent = formatTokens(savings);
+    els2.kpiSavingsSub.textContent = `frente a ${formatTokens(totalTokens)} del banco \xB7 ${hiddenCount} inactiva${hiddenCount === 1 ? "" : "s"}`;
+    const packageNames = Object.keys(state2.packages);
+    const inUse = packageNames.filter((name) => packageCoverage(state2, name).active > 0).length;
+    els2.kpiPackages.textContent = String(packageNames.length);
+    els2.kpiPackagesSub.textContent = `${inUse} de ${packageNames.length} con skills activas`;
+    els2.cActive.textContent = String(activeCount);
+    els2.cTotal.textContent = String(total);
+    els2.cTokens.textContent = `${formatTokens(activeTokens)} tok/sesi\xF3n`;
+    els2.cSavings.textContent = `ahorro estimado ${formatTokens(savings)} \xB7 frente a ${formatTokens(totalTokens)}`;
+    els2.cBudget.textContent = budget.label;
+    els2.cBudget.className = `status-pill ${budget.key}`;
+    els2.cMeter.style.width = `${pct}%`;
+    els2.cMeter.className = budget.key === "ok" ? "" : budget.key;
+    els2.cMeterWrap.className = `meter ${budget.key === "ok" ? "" : budget.key}`;
+    els2.cMeterWrap.setAttribute("aria-valuenow", String(activeTokens));
+    els2.cMeterWrap.setAttribute("aria-valuetext", `${formatTokens(activeTokens)} de ${BUDGET_BAD} tok/sesi\xF3n (${budget.label})`);
+    els2.ctabSkills.textContent = String(total);
+    els2.ctabPackages.textContent = String(packageNames.length);
+    const externalCount = state2.discovered.external.length;
+    els2.ctabProject.textContent = externalCount ? String(externalCount) : "";
+    els2.etabProject.textContent = externalCount ? String(externalCount) : "";
+    els2.configPathLabel.textContent = state2.configPath;
+    els2.bankBtn.title = `Ruta del banco: ${state2.bankPath}`;
   }
-  function renderStateFilters() {
-    const total = state.skills.length;
-    const active2 = activeSkillList().length;
+  function renderStateFilters(app2) {
+    const { state: state2, els: els2 } = app2;
+    const total = state2.skills.length;
+    const active2 = activeSkillList(state2).length;
     const options = [
       { id: "all", label: `Todas ${total}` },
       { id: "active", label: `Activas ${active2}` },
       { id: "inactive", label: `Inactivas ${Math.max(0, total - active2)}` }
     ];
-    els.stateFilters.innerHTML = "";
+    els2.stateFilters.innerHTML = "";
     for (const option of options) {
       const btn = document.createElement("button");
       btn.type = "button";
-      const active3 = state.stateFilter === option.id;
+      const isActive = state2.stateFilter === option.id;
       btn.className = "chip-btn";
-      btn.setAttribute("aria-pressed", String(active3));
+      btn.setAttribute("aria-pressed", String(isActive));
       btn.dataset.focusKey = `state:${option.id}`;
       btn.textContent = option.label;
       btn.addEventListener("click", () => {
-        state.stateFilter = option.id;
-        saveUiState();
-        renderAll();
+        state2.stateFilter = option.id;
+        app2.actions.saveUiState();
+        app2.actions.renderAll();
       });
-      els.stateFilters.appendChild(btn);
+      els2.stateFilters.appendChild(btn);
     }
   }
-  function renderCategoryOptions() {
-    const list = categories();
-    els.categorySelect.innerHTML = "";
+  function renderCategoryOptions(app2) {
+    const { state: state2, els: els2 } = app2;
+    const list = categories(state2.skills);
+    els2.categorySelect.innerHTML = "";
     const all = document.createElement("option");
     all.value = "all";
     all.textContent = "Todas las categor\xEDas";
-    els.categorySelect.appendChild(all);
+    els2.categorySelect.appendChild(all);
     for (const [cat, count] of list) {
       const opt = document.createElement("option");
       opt.value = cat;
       opt.textContent = `${cat} (${count})`;
-      els.categorySelect.appendChild(opt);
+      els2.categorySelect.appendChild(opt);
     }
-    if (!list.some(([cat]) => cat === state.categoryFilter)) state.categoryFilter = "all";
-    els.categorySelect.value = state.categoryFilter;
+    if (!list.some(([cat]) => cat === state2.categoryFilter)) state2.categoryFilter = "all";
+    els2.categorySelect.value = state2.categoryFilter;
   }
-  function buildPackageCard(name) {
-    const pkg = state.packages[name];
-    const coverage = packageCoverage(name);
+  function renderControls(app2) {
+    const { state: state2, els: els2 } = app2;
+    const noProject = !state2.directory;
+    const busy = state2.saving || state2.loading;
+    const visible = filteredSkills(state2);
+    const visibleAnyActive = visible.some((skill) => state2.active.has(skill.id));
+    const visibleAnyInactive = visible.some((skill) => !state2.active.has(skill.id));
+    const activeAll = activeEntries(state2);
+    els2.activateVisible.textContent = `Activar visibles (${visible.length})`;
+    els2.activateVisible.disabled = busy || noProject || visible.length === 0 || !visibleAnyInactive;
+    els2.deactivateVisible.textContent = `Desactivar visibles (${visible.length})`;
+    els2.deactivateVisible.disabled = busy || noProject || visible.length === 0 || !visibleAnyActive;
+    els2.deactivateAll.textContent = `Desactivar todas las activas (${activeAll.length})`;
+    els2.deactivateAll.disabled = busy || noProject || activeAll.length === 0;
+    els2.undoBtn.hidden = !state2.undo;
+    els2.undoBtn.disabled = busy || noProject;
+    if (els2.undoBtn.hidden && els2.bulkMenu.open) els2.bulkMenu.open = false;
+    els2.saveBank.disabled = state2.saving;
+    els2.reloadBank.disabled = state2.loading;
+    els2.refreshBtn.disabled = busy;
+    els2.refreshBtn.textContent = state2.loading ? "\u2026" : "\u21BB";
+    els2.refreshBtn.setAttribute("aria-busy", String(state2.loading));
+    els2.sortSelect.value = state2.sort;
+    els2.categorySelect.value = state2.categoryFilter;
+    if (document.activeElement !== els2.search) els2.search.value = state2.query;
+  }
+
+  // src/ui/render-packages.js
+  function buildPackageCard(app2, name) {
+    const { state: state2 } = app2;
+    const pkg = state2.packages[name];
+    const coverage = packageCoverage(state2, name);
     const isComplete = coverage.total > 0 && coverage.active === coverage.total;
     const isEmpty2 = coverage.total === 0;
     const card = document.createElement("article");
     card.className = `pkg-card${isComplete ? " is-complete" : coverage.active > 0 ? " is-partial" : ""}${isEmpty2 ? " is-empty" : ""}`;
     card.dataset.package = name;
-    if (state.saving) card.setAttribute("aria-busy", "true");
+    if (state2.saving) card.setAttribute("aria-busy", "true");
     const top = document.createElement("div");
     top.className = "pkg-top";
     const pkgName = document.createElement("h3");
@@ -11760,302 +11525,70 @@ Resumen/descripcion: ${skill.description}`;
     fill.style.width = `${coverage.total ? Math.round(coverage.active / coverage.total * 100) : 0}%`;
     bar.appendChild(fill);
     card.appendChild(bar);
-    const actions = document.createElement("div");
-    actions.className = "pkg-actions";
+    const actions2 = document.createElement("div");
+    actions2.className = "pkg-actions";
     const replaceBtn = document.createElement("button");
     replaceBtn.type = "button";
     replaceBtn.className = "btn primary";
     replaceBtn.textContent = "Reemplazar";
     replaceBtn.title = isComplete ? "Este paquete ya est\xE1 activo completo" : isEmpty2 ? "Sin skills v\xE1lidas" : "Reemplaza las skills del banco activas por las de este paquete";
     replaceBtn.dataset.focusKey = `pkg-replace:${name}`;
-    replaceBtn.disabled = state.saving || !state.directory || coverage.total === 0 || isComplete;
-    replaceBtn.addEventListener("click", () => applyPackage(name, "replace"));
+    replaceBtn.disabled = state2.saving || !state2.directory || coverage.total === 0 || isComplete;
+    replaceBtn.addEventListener("click", () => app2.actions.applyPackage(name, "replace"));
     const addBtn = document.createElement("button");
     addBtn.type = "button";
     addBtn.className = "btn";
     addBtn.textContent = "A\xF1adir";
     addBtn.title = isComplete ? "Este paquete ya est\xE1 activo completo" : "Suma las skills de este paquete a las activas";
     addBtn.dataset.focusKey = `pkg-add:${name}`;
-    addBtn.disabled = state.saving || !state.directory || coverage.total === 0 || isComplete;
-    addBtn.addEventListener("click", () => applyPackage(name, "add"));
-    actions.append(replaceBtn, addBtn);
-    card.appendChild(actions);
+    addBtn.disabled = state2.saving || !state2.directory || coverage.total === 0 || isComplete;
+    addBtn.addEventListener("click", () => app2.actions.applyPackage(name, "add"));
+    actions2.append(replaceBtn, addBtn);
+    card.appendChild(actions2);
     return card;
   }
-  function renderPackages() {
-    const names = Object.keys(state.packages).sort((a, b) => a.localeCompare(b));
-    els.packages.innerHTML = "";
-    els.packagesCompact.innerHTML = "";
-    els.packageCount.textContent = names.length ? `(${names.length})` : "";
+  function renderPackages(app2) {
+    const { state: state2, els: els2 } = app2;
+    const names = Object.keys(state2.packages).sort((a, b) => a.localeCompare(b));
+    els2.packages.innerHTML = "";
+    els2.packagesCompact.innerHTML = "";
+    els2.packageCount.textContent = names.length ? `(${names.length})` : "";
     if (!names.length) {
       const span = document.createElement("span");
       span.className = "hint";
       span.textContent = "Sin packages.json en el banco.";
-      els.packages.appendChild(span);
-      els.packagesCompact.appendChild(span.cloneNode(true));
+      els2.packages.appendChild(span);
+      els2.packagesCompact.appendChild(span.cloneNode(true));
       return;
     }
     for (const name of names) {
-      els.packages.appendChild(buildPackageCard(name));
-      els.packagesCompact.appendChild(buildPackageCard(name));
+      els2.packages.appendChild(buildPackageCard(app2, name));
+      els2.packagesCompact.appendChild(buildPackageCard(app2, name));
     }
   }
-  function renderList() {
-    const filtered = filteredSkills();
-    const total = state.skills.length;
-    els.resultCount.textContent = filtered.length === total ? `${total} skills` : `${filtered.length} de ${total} skills`;
-    els.list.innerHTML = "";
-    if (state.loading) {
-      els.list.setAttribute("aria-busy", "true");
-      for (let i = 0; i < 5; i++) {
-        const sk = document.createElement("div");
-        sk.className = "skeleton skeleton-row";
-        els.list.appendChild(sk);
-      }
-      return;
-    }
-    els.list.removeAttribute("aria-busy");
-    if (!filtered.length) {
-      const empty = document.createElement("div");
-      empty.className = "list-empty";
-      const strong = document.createElement("strong");
-      const text = document.createElement("span");
-      if (total) {
-        strong.textContent = "Sin resultados";
-        const q = state.query.trim() ? ` para \xAB${state.query.trim()}\xBB` : "";
-        text.textContent = `Ninguna skill coincide${q} con los filtros actuales.`;
-        const clear = document.createElement("button");
-        clear.type = "button";
-        clear.className = "btn small";
-        clear.textContent = "Limpiar b\xFAsqueda y filtros";
-        clear.addEventListener("click", () => {
-          state.query = "";
-          state.stateFilter = "all";
-          state.categoryFilter = "all";
-          els.search.value = "";
-          saveUiState();
-          renderAll();
-          els.search.focus();
-        });
-        empty.append(strong, text, clear);
-      } else {
-        strong.textContent = "Este banco a\xFAn no tiene skills";
-        text.textContent = "Revisa que la ruta contenga skills/, packages.json y catalog.json.";
-        const review = document.createElement("button");
-        review.type = "button";
-        review.className = "btn small";
-        review.textContent = "Revisar ruta del banco";
-        review.addEventListener("click", () => openPanel("bank"));
-        empty.append(strong, text, review);
-      }
-      els.list.appendChild(empty);
-      return;
-    }
-    const frag = document.createDocumentFragment();
-    for (const skill of filtered) {
-      const active2 = state.active.has(skill.id);
-      const selected = state.selectedId === skill.id;
-      const row = document.createElement("div");
-      row.className = `skill-row${active2 ? " is-active" : " is-inactive"}${selected ? " is-selected" : ""}`;
-      row.setAttribute("role", "listitem");
-      row.dataset.skillId = skill.id;
-      const main = document.createElement("button");
-      main.type = "button";
-      main.className = "skill-main";
-      main.dataset.focusKey = `row:${skill.id}`;
-      if (selected) main.setAttribute("aria-current", "true");
-      main.addEventListener("click", () => selectSkill(skill.id));
-      const top = document.createElement("span");
-      top.className = "skill-top";
-      const idEl = document.createElement("span");
-      idEl.className = "skill-id";
-      idEl.textContent = skill.id;
-      const catBadge = document.createElement("span");
-      catBadge.className = "badge cat";
-      catBadge.textContent = skill.category || "otros";
-      const tokenBadge = document.createElement("span");
-      tokenBadge.className = "badge tok";
-      tokenBadge.textContent = formatTokens(skill.descriptionTokens);
-      tokenBadge.title = "Tokens estimados de nombre + descripci\xF3n por sesi\xF3n";
-      top.append(idEl, catBadge, tokenBadge);
-      if (skill.broken) {
-        const warn2 = document.createElement("span");
-        warn2.className = "badge warn";
-        warn2.textContent = skill.missingDescription ? "sin descripci\xF3n" : ">1024";
-        warn2.title = "Revisa el frontmatter de esta skill";
-        top.appendChild(warn2);
-      }
-      const desc = document.createElement("span");
-      desc.className = "skill-desc";
-      desc.textContent = skill.description || "(sin descripci\xF3n)";
-      main.append(top, desc);
-      const side = document.createElement("div");
-      side.className = "skill-side";
-      const switchBtn = document.createElement("button");
-      switchBtn.type = "button";
-      switchBtn.className = `switch${active2 ? " on" : ""}`;
-      switchBtn.setAttribute("role", "switch");
-      switchBtn.setAttribute("aria-checked", String(active2));
-      switchBtn.setAttribute("aria-label", `${active2 ? "Desactivar" : "Activar"} ${skill.id}`);
-      switchBtn.title = active2 ? "Activa: visible para el modelo" : "Inactiva: oculta al modelo (0 tokens)";
-      switchBtn.dataset.focusKey = `switch:${skill.id}`;
-      switchBtn.disabled = state.saving || !state.directory;
-      switchBtn.addEventListener("click", () => toggleSkill(skill.id, !active2));
-      const tag = document.createElement("span");
-      tag.className = `state-tag${active2 ? " on" : ""}`;
-      tag.textContent = active2 ? "Activa" : "Inactiva";
-      side.append(switchBtn, tag);
-      row.append(main, side);
-      frag.appendChild(row);
-    }
-    els.list.appendChild(frag);
-  }
-  function skillUsageAllTime(id) {
-    let count = 0;
-    let last = 0;
-    for (const event of state.usageEvents) {
-      if (event.event === "skill_loaded" && event.skillId === id) {
-        count += 1;
-        const ts = Date.parse(event.ts);
-        if (Number.isFinite(ts)) last = Math.max(last, ts);
-      }
-    }
-    return { count, last };
-  }
-  function renderDetail() {
-    els.detailBody.innerHTML = "";
-    const skill = selectedSkill();
-    if (!skill) {
-      const empty = document.createElement("div");
-      empty.className = "detail-empty";
-      empty.textContent = "Selecciona una skill para ver su detalle y su SKILL.md.";
-      els.detailBody.appendChild(empty);
-      return;
-    }
-    const active2 = state.active.has(skill.id);
-    const hero = document.createElement("header");
-    hero.className = "detail-hero";
-    const title = document.createElement("h2");
-    title.id = "detailTitle";
-    title.className = "detail-title";
-    title.textContent = skill.id;
-    const stateRow = document.createElement("div");
-    stateRow.className = "detail-state";
-    const statePill = document.createElement("span");
-    statePill.className = `status-pill ${active2 ? "ok" : "neutral"}`;
-    statePill.textContent = active2 ? "Activa" : "Inactiva";
-    const cost = document.createElement("span");
-    cost.className = "detail-cost";
-    cost.textContent = `${formatTokens(skill.descriptionTokens)}/sesi\xF3n \xB7 cuerpo ${formatTokens(skill.bodyTokens)}`;
-    cost.title = "Coste estimado de nombre + descripci\xF3n por sesi\xF3n y del cuerpo al invocarla";
-    const sw = document.createElement("button");
-    sw.type = "button";
-    sw.id = "detailSwitch";
-    sw.className = `switch${active2 ? " on" : ""}`;
-    sw.setAttribute("role", "switch");
-    sw.setAttribute("aria-checked", String(active2));
-    sw.setAttribute("aria-label", `${active2 ? "Desactivar" : "Activar"} ${skill.id}`);
-    sw.dataset.focusKey = "detail-switch";
-    sw.disabled = state.saving || !state.directory;
-    sw.addEventListener("click", () => toggleSkill(skill.id, !active2));
-    stateRow.append(statePill, cost, sw);
-    hero.append(title, stateRow);
-    els.detailBody.appendChild(hero);
-    const desc = document.createElement("p");
-    desc.className = "detail-desc";
-    desc.textContent = skill.description || "(sin descripci\xF3n)";
-    els.detailBody.appendChild(desc);
-    if (skill.broken) {
-      const warn2 = document.createElement("div");
-      warn2.className = "banner error";
-      warn2.textContent = skill.missingDescription ? "Esta skill no tiene descripci\xF3n en el frontmatter; no se anunciar\xE1 correctamente al modelo." : "La descripci\xF3n supera 1024 caracteres; OpenCode podr\xEDa omitirla o fallar al cargarla.";
-      els.detailBody.appendChild(warn2);
-    }
-    const usage = skillUsageAllTime(skill.id);
-    const dl = document.createElement("dl");
-    dl.className = "meta-grid";
-    const rows = [
-      ["Uso", usage.count ? `${usage.count} invocaci\xF3n${usage.count === 1 ? "" : "es"} \xB7 ${formatLastUsed(usage.last)}` : "Sin registros de uso"],
-      ["Categor\xEDa", skill.category || "otros"],
-      ["Licencia", skill.license || "\u2014"],
-      ["Origen", skill.origin || "\u2014"]
-    ];
-    if (skill.tip) rows.push(["Tip", skill.tip]);
-    rows.push(["Ruta", `${state.bankPath}/skills/${skill.id}`]);
-    for (const [label, value] of rows) {
-      const dt = document.createElement("dt");
-      dt.textContent = label;
-      const dd = document.createElement("dd");
-      if (label === "Ruta") dd.className = "mono";
-      dd.textContent = value;
-      dl.append(dt, dd);
-    }
-    els.detailBody.appendChild(dl);
-    const actions = document.createElement("div");
-    actions.className = "detail-actions";
-    const invokeBtn = document.createElement("button");
-    invokeBtn.type = "button";
-    invokeBtn.className = "btn primary";
-    invokeBtn.textContent = state.invoking ? "Invocando\u2026" : "Invocar en el chat";
-    invokeBtn.disabled = !state.directory || state.invoking;
-    invokeBtn.title = "Coloca las instrucciones de esta skill en el cuadro de chat sin enviarlas";
-    invokeBtn.addEventListener("click", () => invokeSkill(skill));
-    const copyBtn = document.createElement("button");
-    copyBtn.type = "button";
-    copyBtn.className = "btn";
-    copyBtn.textContent = "Copiar ID";
-    copyBtn.addEventListener("click", () => copyId(skill));
-    actions.append(invokeBtn, copyBtn);
-    els.detailBody.appendChild(actions);
-    const hint = document.createElement("p");
-    hint.className = "detail-hint";
-    hint.textContent = active2 ? "Activa: el modelo puede cargarla sola (~" + Math.max(0, skill.descriptionTokens) + " tok/sesi\xF3n). \xABInvocar\xBB la carga manualmente en el chat." : "Inactiva: 0 tokens y oculta al modelo. \xABInvocar\xBB coloca sus instrucciones en el cuadro de chat sin enviarlas.";
-    els.detailBody.appendChild(hint);
-    const previewBlock = document.createElement("details");
-    previewBlock.className = "preview-block";
-    previewBlock.open = true;
-    const summary = document.createElement("summary");
-    summary.className = "section-label";
-    summary.textContent = "Vista previa \xB7 SKILL.md";
-    previewBlock.appendChild(summary);
-    if (state.previewLoading && state.previewId === skill.id) {
-      const loading = document.createElement("div");
-      loading.className = "hint";
-      loading.textContent = "Cargando SKILL.md...";
-      previewBlock.appendChild(loading);
-    } else if (state.previewError && state.previewId === skill.id) {
-      const err = document.createElement("div");
-      err.className = "banner error";
-      err.textContent = state.previewError;
-      previewBlock.appendChild(err);
-    } else if (state.previewId === skill.id) {
-      const pre = document.createElement("pre");
-      pre.className = "preview";
-      pre.textContent = state.previewContent;
-      previewBlock.appendChild(pre);
-    }
-    els.detailBody.appendChild(previewBlock);
-  }
-  function renderProject() {
-    els.projectContent.innerHTML = "";
-    if (!state.directory) {
+
+  // src/ui/render-project.js
+  function renderProject(app2) {
+    const { state: state2, els: els2 } = app2;
+    els2.projectContent.innerHTML = "";
+    if (!state2.directory) {
       const empty = document.createElement("div");
       empty.className = "detail-empty";
       empty.textContent = "Abre un proyecto para detectar sus skills y cruzarlas con el banco.";
-      els.projectContent.appendChild(empty);
+      els2.projectContent.appendChild(empty);
       return;
     }
-    if (state.loading && !state.loadedOnce) {
+    if (state2.loading && !state2.loadedOnce) {
       for (let i = 0; i < 2; i++) {
         const sk = document.createElement("div");
         sk.className = "skeleton";
         sk.style.height = "72px";
-        els.projectContent.appendChild(sk);
+        els2.projectContent.appendChild(sk);
       }
       return;
     }
-    const { external, matched, unreadable } = state.discovered;
-    const unmanaged = external.filter((s) => !state.managedExternal.has(s.id));
+    const { external, matched, unreadable } = state2.discovered;
+    const unmanaged = external.filter((s) => !state2.managedExternal.has(s.id));
     if (external.length) {
       const banner = document.createElement("div");
       banner.className = `proj-banner${unmanaged.length ? "" : " success"}`;
@@ -12064,23 +11597,23 @@ Resumen/descripcion: ${skill.description}`;
       const span = document.createElement("span");
       span.textContent = unmanaged.length ? "Puedes autorizar a Skills Bank para gestionar su visibilidad y consumo. Al permitirlo quedan inactivas (0 tokens) hasta que las actives con su switch. Gestionar solo a\xF1ade/quita reglas de permiso; no modifica archivos." : "Cada skill gestionada se controla con su switch; las no gestionadas no se tocan.";
       banner.append(b, span);
-      els.projectContent.appendChild(banner);
+      els2.projectContent.appendChild(banner);
     } else {
       const ok = document.createElement("div");
       ok.className = "proj-banner";
       ok.innerHTML = "<b>Sin skills externas detectadas</b><span>Se revisaron .opencode/skills, .claude/skills, .agents/skills y las rutas locales configuradas.</span>";
-      els.projectContent.appendChild(ok);
+      els2.projectContent.appendChild(ok);
     }
     if (external.length) {
       const label = document.createElement("div");
       label.className = "proj-section-title";
       label.textContent = `Skills del proyecto fuera del banco (${external.length})`;
-      els.projectContent.appendChild(label);
+      els2.projectContent.appendChild(label);
       const list = document.createElement("div");
       list.className = "proj-list";
       for (const skill of external) {
-        const managed = state.managedExternal.has(skill.id);
-        const active2 = state.active.has(skill.id);
+        const managed = state2.managedExternal.has(skill.id);
+        const active2 = state2.active.has(skill.id);
         const card = document.createElement("div");
         card.className = "proj-item";
         const head = document.createElement("div");
@@ -12117,16 +11650,16 @@ Resumen/descripcion: ${skill.description}`;
           sw.setAttribute("aria-checked", String(active2));
           sw.setAttribute("aria-label", `${active2 ? "Desactivar" : "Activar"} ${skill.id}`);
           sw.dataset.focusKey = `ext-switch:${skill.id}`;
-          sw.disabled = state.saving;
-          sw.addEventListener("click", () => toggleExternal(skill.id, !active2));
+          sw.disabled = state2.saving;
+          sw.addEventListener("click", () => app2.actions.toggleExternal(skill.id, !active2));
           const revoke = document.createElement("button");
           revoke.type = "button";
           revoke.className = "btn small danger-ghost";
           revoke.textContent = "Dejar de gestionar";
           revoke.title = "Quita las reglas de permiso de esta skill y olvida el consentimiento";
           revoke.dataset.focusKey = `ext-revoke:${skill.id}`;
-          revoke.disabled = state.saving;
-          revoke.addEventListener("click", () => revokeExternal(skill.id));
+          revoke.disabled = state2.saving;
+          revoke.addEventListener("click", () => app2.actions.revokeExternal(skill.id));
           row.append(tag, sw, revoke);
         } else {
           const note = document.createElement("span");
@@ -12138,20 +11671,20 @@ Resumen/descripcion: ${skill.description}`;
           allow.textContent = "Permitir gesti\xF3n";
           allow.title = `Permite a Skills Bank gestionar ${skill.id}; no se activar\xE1 autom\xE1ticamente`;
           allow.dataset.focusKey = `ext-allow:${skill.id}`;
-          allow.disabled = state.saving;
-          allow.addEventListener("click", () => permitExternal(skill.id));
+          allow.disabled = state2.saving;
+          allow.addEventListener("click", () => app2.actions.permitExternal(skill.id));
           row.append(note, allow);
         }
         card.append(head, source, desc, row);
         list.appendChild(card);
       }
-      els.projectContent.appendChild(list);
+      els2.projectContent.appendChild(list);
     }
     if (matched.length) {
       const label = document.createElement("div");
       label.className = "proj-section-title";
       label.textContent = `Tambi\xE9n en tu banco (${matched.length})`;
-      els.projectContent.appendChild(label);
+      els2.projectContent.appendChild(label);
       const list = document.createElement("div");
       list.className = "proj-list";
       for (const skill of matched) {
@@ -12175,13 +11708,13 @@ Resumen/descripcion: ${skill.description}`;
         card.append(head, source, note);
         list.appendChild(card);
       }
-      els.projectContent.appendChild(list);
+      els2.projectContent.appendChild(list);
     }
     if (unreadable.length) {
       const label = document.createElement("div");
       label.className = "proj-section-title";
       label.textContent = `Fuentes no legibles (${unreadable.length})`;
-      els.projectContent.appendChild(label);
+      els2.projectContent.appendChild(label);
       const list = document.createElement("div");
       list.className = "proj-list";
       for (const item of unreadable) {
@@ -12196,75 +11729,36 @@ Resumen/descripcion: ${skill.description}`;
         card.append(source, reason);
         list.appendChild(card);
       }
-      els.projectContent.appendChild(list);
+      els2.projectContent.appendChild(list);
     }
   }
-  function openSkillFromUsage(id) {
-    const exists = state.skills.some((skill) => skill.id === id);
-    if (!exists) {
-      showToast(`\xAB${id}\xBB ya no est\xE1 en el banco actual.`, "info");
-      return;
-    }
-    state.selectedId = id;
-    state.detailOpen = true;
-    if (state.layout === "compact") {
-      state.compactTab = "skills";
-      pendingFocusKey = "detail-close";
-    } else {
-      pendingFocusKey = `row:${id}`;
-    }
-    saveUiState();
-    renderAll();
-    if (!state.previewCache.has(id)) void loadPreview(id);
-  }
-  async function copyUsageReport(agg, scopeLabel, filterLabel) {
-    const lines = [
-      "Skills Bank \u2014 Informe de uso",
-      `Periodo: \xFAltimos ${agg.rangeDays} d\xEDas`,
-      `Alcance: ${scopeLabel}`,
-      `Filtro: ${filterLabel || "ninguno"}`,
-      `Invocaciones: ${agg.totalLoads} (${agg.autoCount} auto \xB7 ${agg.manualCount} manual)`,
-      `Tokens estimados por uso: ${formatTokens(agg.ranking.reduce((sum, item) => sum + item.estTokens, 0))}`,
-      "",
-      "Ranking de uso:"
-    ];
-    if (!agg.ranking.length) lines.push("  (sin registros en el periodo)");
-    for (const [index, item] of agg.ranking.slice(0, 30).entries()) {
-      lines.push(
-        `${index + 1}. ${item.id} \u2014 ${item.total} usos (${item.auto} auto, ${item.manual} manual) \xB7 ${formatTokens(item.estTokens)} tok est. \xB7 \xFAltima ${formatLastUsed(item.lastUsed)}`
-      );
-    }
-    if (agg.ranking.length > 30) lines.push(`\u2026 y ${agg.ranking.length - 30} skills m\xE1s.`);
-    try {
-      await host.writeClipboard(lines.join("\n"));
-      showToast("Informe de uso copiado al portapapeles.", "success");
-    } catch (error) {
-      showToast(`No se pudo copiar el informe: ${errorText2(error)}`, "error");
-    }
-  }
-  function renderUsage() {
-    els.usageContent.innerHTML = "";
-    const compact = state.layout === "compact";
-    const effectiveScope = state.directory ? state.usageScope : "all";
-    const skillsById = Object.fromEntries(allProjectSkills().map((skill) => [skill.id, skill]));
+
+  // src/ui/render-usage.js
+  var DAY_NAMES = ["Lun", "Mar", "Mi\xE9", "Jue", "Vie", "S\xE1b", "Dom"];
+  function renderUsage(app2) {
+    const { state: state2, els: els2 } = app2;
+    els2.usageContent.innerHTML = "";
+    const compact = state2.layout === "compact";
+    const effectiveScope = state2.directory ? state2.usageScope : "all";
+    const skillsById = Object.fromEntries(allProjectSkills(state2).map((skill) => [skill.id, skill]));
     const now = Date.now();
-    const baseAgg = aggregateUsage(state.usageEvents, {
+    const baseAgg = aggregateUsage(state2.usageEvents, {
       skillsById,
-      project: state.directory,
+      project: state2.directory,
       scope: effectiveScope,
-      rangeDays: state.usageRange,
+      rangeDays: state2.usageRange,
       now
     });
-    const hasSliceFilter = Boolean(state.usageSlot || state.usageDay);
-    const filterLabel = state.usageSlot ? `${DAY_NAMES[state.usageSlot.day]} ${String(state.usageSlot.hour).padStart(2, "0")}:00` : state.usageDay ? `D\xEDa ${state.usageDay}` : "";
-    const agg = hasSliceFilter ? aggregateUsage(state.usageEvents, {
+    const hasSliceFilter = Boolean(state2.usageSlot || state2.usageDay);
+    const filterLabel = state2.usageSlot ? `${DAY_NAMES[state2.usageSlot.day]} ${String(state2.usageSlot.hour).padStart(2, "0")}:00` : state2.usageDay ? `D\xEDa ${state2.usageDay}` : "";
+    const agg = hasSliceFilter ? aggregateUsage(state2.usageEvents, {
       skillsById,
-      project: state.directory,
+      project: state2.directory,
       scope: effectiveScope,
-      rangeDays: state.usageRange,
+      rangeDays: state2.usageRange,
       now,
-      slot: state.usageSlot,
-      day: state.usageDay
+      slot: state2.usageSlot,
+      day: state2.usageDay
     }) : baseAgg;
     const toolbar = document.createElement("div");
     toolbar.className = "usage-toolbar";
@@ -12279,15 +11773,15 @@ Resumen/descripcion: ${skill.description}`;
       const opt = document.createElement("option");
       opt.value = String(days);
       opt.textContent = `\xDAltimos ${days} d\xEDas`;
-      opt.selected = state.usageRange === days;
+      opt.selected = state2.usageRange === days;
       period.appendChild(opt);
     }
     period.addEventListener("change", () => {
-      state.usageRange = Number(period.value);
-      state.usageSlot = null;
-      state.usageDay = null;
-      saveUiState();
-      renderAll();
+      state2.usageRange = Number(period.value);
+      state2.usageSlot = null;
+      state2.usageDay = null;
+      app2.actions.saveUiState();
+      app2.actions.renderAll();
     });
     const scope = document.createElement("select");
     scope.id = "usageScope";
@@ -12297,7 +11791,7 @@ Resumen/descripcion: ${skill.description}`;
     const optProject = document.createElement("option");
     optProject.value = "project";
     optProject.textContent = "Proyecto actual";
-    optProject.disabled = !state.directory;
+    optProject.disabled = !state2.directory;
     optProject.selected = effectiveScope === "project";
     const optAll = document.createElement("option");
     optAll.value = "all";
@@ -12305,61 +11799,45 @@ Resumen/descripcion: ${skill.description}`;
     optAll.selected = effectiveScope === "all";
     scope.append(optProject, optAll);
     scope.addEventListener("change", () => {
-      state.usageScope = scope.value;
-      state.usageSlot = null;
-      state.usageDay = null;
-      saveUiState();
-      renderAll();
+      state2.usageScope = scope.value;
+      state2.usageSlot = null;
+      state2.usageDay = null;
+      app2.actions.saveUiState();
+      app2.actions.renderAll();
     });
     controls.append(period, scope);
-    const actions = document.createElement("div");
-    actions.className = "usage-actions";
+    const actions2 = document.createElement("div");
+    actions2.className = "usage-actions";
     const importBtn = document.createElement("button");
     importBtn.type = "button";
     importBtn.className = "btn small";
     importBtn.dataset.focusKey = "usage-import";
-    importBtn.textContent = state.importing ? "Importando\u2026" : "Importar historial";
+    importBtn.textContent = state2.importing ? "Importando\u2026" : "Importar historial";
     importBtn.title = "Lee la base local de OpenCode e importa las llamadas hist\xF3ricas a skills del banco";
-    importBtn.disabled = state.importing || state.loading || state.usageLoading;
-    importBtn.addEventListener("click", () => void importHistory());
+    importBtn.disabled = state2.importing || state2.loading || state2.usageLoading;
+    importBtn.addEventListener("click", () => void app2.actions.importHistory());
     const clearBtn = document.createElement("button");
     clearBtn.type = "button";
     clearBtn.className = "btn small danger-ghost";
     clearBtn.dataset.focusKey = "usage-clear";
     clearBtn.textContent = "Borrar historial";
-    clearBtn.disabled = state.usageLoading || state.importing;
+    clearBtn.disabled = state2.usageLoading || state2.importing;
     clearBtn.title = "Elimina el historial local de uso (no afecta a las skills)";
-    clearBtn.addEventListener("click", async () => {
-      const ok = await confirmAction({
-        title: "\xBFBorrar el historial de uso?",
-        body: "Se eliminar\xE1n los registros locales de uso de los \xFAltimos 90 d\xEDas.\nNo afecta a tus skills ni a su configuraci\xF3n.",
-        confirmLabel: "Borrar historial",
-        danger: true
-      });
-      if (!ok) return;
-      try {
-        await clearUsageEvents(host);
-        await loadUsageRaw();
-        showToast("Historial de uso borrado.", "info");
-      } catch (error) {
-        setError(errorText2(error), { title: "No se pudo borrar el historial de uso" });
-      }
-      renderAll();
-    });
+    clearBtn.addEventListener("click", () => app2.actions.clearUsageHistory());
     const copyBtn = document.createElement("button");
     copyBtn.type = "button";
     copyBtn.className = "btn small";
     copyBtn.dataset.focusKey = "usage-copy";
     copyBtn.textContent = "Copiar informe";
     copyBtn.title = "Copia un resumen en texto del uso del periodo y filtro actuales";
-    copyBtn.disabled = state.usageLoading || state.importing;
+    copyBtn.disabled = state2.usageLoading || state2.importing;
     copyBtn.addEventListener(
       "click",
-      () => void copyUsageReport(agg, effectiveScope === "project" ? "Proyecto actual" : "Todos los proyectos", filterLabel)
+      () => void app2.actions.copyUsageReport(agg, effectiveScope === "project" ? "Proyecto actual" : "Todos los proyectos", filterLabel)
     );
-    actions.append(copyBtn, importBtn, clearBtn);
-    toolbar.append(controls, actions);
-    els.usageContent.appendChild(toolbar);
+    actions2.append(copyBtn, importBtn, clearBtn);
+    toolbar.append(controls, actions2);
+    els2.usageContent.appendChild(toolbar);
     if (hasSliceFilter) {
       const filterBar = document.createElement("div");
       filterBar.className = "usage-filter-bar";
@@ -12372,21 +11850,21 @@ Resumen/descripcion: ${skill.description}`;
       clearFilter.dataset.focusKey = "usage-clear-filter";
       clearFilter.textContent = "Quitar filtro";
       clearFilter.addEventListener("click", () => {
-        state.usageSlot = null;
-        state.usageDay = null;
-        pendingFocusKey = "usage-period";
-        renderAll();
+        state2.usageSlot = null;
+        state2.usageDay = null;
+        app2.pendingFocusKey = "usage-period";
+        app2.actions.renderAll();
       });
       filterBar.append(pill, clearFilter);
-      els.usageContent.appendChild(filterBar);
+      els2.usageContent.appendChild(filterBar);
     }
-    if (state.usageErrors.length) {
+    if (state2.usageErrors.length) {
       const warn2 = document.createElement("div");
       warn2.className = "banner error";
-      warn2.textContent = `No se pudo leer parte del historial local: ${state.usageErrors.join(" \xB7 ")}`;
-      els.usageContent.appendChild(warn2);
+      warn2.textContent = `No se pudo leer parte del historial local: ${state2.usageErrors.join(" \xB7 ")}`;
+      els2.usageContent.appendChild(warn2);
     }
-    if (state.usageLoading) {
+    if (state2.usageLoading) {
       const cards2 = document.createElement("div");
       cards2.className = "usage-cards";
       for (let i = 0; i < 3; i++) {
@@ -12395,14 +11873,14 @@ Resumen/descripcion: ${skill.description}`;
         sk.style.height = "72px";
         cards2.appendChild(sk);
       }
-      els.usageContent.appendChild(cards2);
+      els2.usageContent.appendChild(cards2);
       const box = document.createElement("div");
       box.className = "skeleton";
       box.style.height = "160px";
-      els.usageContent.appendChild(box);
+      els2.usageContent.appendChild(box);
       return;
     }
-    const activeSkills = activeEntries();
+    const activeSkills = activeEntries(state2);
     const unusedActive = activeSkills.filter((skill) => !baseAgg.bySkill.has(skill.id));
     const unusedTokens = activeTokensFor(unusedActive);
     const top = agg.topSkills[0];
@@ -12426,7 +11904,7 @@ Resumen/descripcion: ${skill.description}`;
       makeCard("Skill m\xE1s usada", top ? top.id : "\u2014", top ? `${top.total} usos \xB7 ${formatTokens(top.estTokens)} tok est.` : "sin registros en el periodo"),
       makeCard("Activas sin uso", String(unusedActive.length), unusedActive.length ? `ahorrar\xEDas ${formatTokens(unusedTokens)}/sesi\xF3n` : "sin skills activas sin uso")
     );
-    els.usageContent.appendChild(cards);
+    els2.usageContent.appendChild(cards);
     if (!agg.totalLoads) {
       const box = document.createElement("div");
       box.className = "usage-box";
@@ -12444,10 +11922,10 @@ Resumen/descripcion: ${skill.description}`;
         btn.className = "btn small";
         btn.textContent = "Quitar filtro";
         btn.addEventListener("click", () => {
-          state.usageSlot = null;
-          state.usageDay = null;
-          pendingFocusKey = "usage-period";
-          renderAll();
+          state2.usageSlot = null;
+          state2.usageDay = null;
+          app2.pendingFocusKey = "usage-period";
+          app2.actions.renderAll();
         });
         empty.appendChild(btn);
       } else {
@@ -12466,16 +11944,16 @@ Resumen/descripcion: ${skill.description}`;
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "btn small primary";
-        btn.textContent = state.importing ? "Importando\u2026" : "Importar historial";
-        btn.disabled = state.importing;
-        btn.addEventListener("click", () => void importHistory());
+        btn.textContent = state2.importing ? "Importando\u2026" : "Importar historial";
+        btn.disabled = state2.importing;
+        btn.addEventListener("click", () => void app2.actions.importHistory());
         empty.appendChild(btn);
       }
       box.appendChild(empty);
-      els.usageContent.appendChild(box);
+      els2.usageContent.appendChild(box);
     } else {
-      const unusedBankIds = unusedActive.filter((s) => state.skills.some((bank) => bank.id === s.id)).map((s) => s.id);
-      const manualInactive = agg.ranking.filter((r) => r.manual > 0 && !state.active.has(r.id));
+      const unusedBankIds = unusedActive.filter((s) => state2.skills.some((bank) => bank.id === s.id)).map((s) => s.id);
+      const manualInactive = agg.ranking.filter((r) => r.manual > 0 && !state2.active.has(r.id));
       if (unusedActive.length || manualInactive.length) {
         const box = document.createElement("div");
         box.className = "usage-box";
@@ -12493,19 +11971,19 @@ Resumen/descripcion: ${skill.description}`;
           b.textContent = `${unusedActive.length} skill${unusedActive.length === 1 ? "" : "s"} activa${unusedActive.length === 1 ? "" : "s"} sin uso en ${agg.rangeDays} d\xEDas: `;
           text.append(b, document.createTextNode(`${unusedActive.slice(0, 5).map((s) => s.id).join(", ")}${unusedActive.length > 5 ? "\u2026" : ""}. Podr\xEDas desactivarla${unusedActive.length === 1 ? "" : "s"} para ahorrar ~${unusedTokens} tokens/sesi\xF3n.`));
           item.appendChild(text);
-          if (unusedBankIds.length && state.directory) {
+          if (unusedBankIds.length && state2.directory) {
             const btn = document.createElement("button");
             btn.type = "button";
             btn.className = "btn small";
             btn.textContent = "Desactivar sin uso";
             btn.dataset.focusKey = "insight-deactivate-unused";
-            btn.disabled = state.saving;
+            btn.disabled = state2.saving;
             btn.addEventListener("click", async () => {
-              const active2 = activeEntries();
+              const active2 = activeEntries(state2);
               const target = new Set(unusedBankIds);
-              const next = new Set([...state.active].filter((id) => !target.has(id)));
+              const next = new Set([...state2.active].filter((id) => !target.has(id)));
               const removed = active2.filter((s) => target.has(s.id));
-              const ok = await confirmAction({
+              const ok = await confirmAction(app2, {
                 title: "\xBFDesactivar las skills activas sin uso?",
                 body: `Se desactivar\xE1n ${removed.length} skill${removed.length === 1 ? "" : "s"} del banco: ${removed.map((s) => s.id).join(", ")}.
 Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
@@ -12513,11 +11991,11 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
                 danger: true
               });
               if (!ok) return;
-              const saved = await persistActive(next, { silent: true });
+              const saved = await app2.actions.persistActive(next, { silent: true });
               if (saved) {
-                showToast(`Desactivadas ${removed.length} skill${removed.length === 1 ? "" : "s"} sin uso.`, "success", {
+                showToast(app2, `Desactivadas ${removed.length} skill${removed.length === 1 ? "" : "s"} sin uso.`, "success", {
                   actionLabel: "Deshacer",
-                  onAction: () => undoActive(),
+                  onAction: () => app2.actions.undoActive(),
                   duration: 7e3
                 });
               }
@@ -12535,22 +12013,22 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
           b.textContent = "Uso manual en skills inactivas: ";
           text.append(b, document.createTextNode(`${manualInactive.slice(0, 5).map((r) => r.id).join(", ")}. Podr\xEDas activarlas si las usas con frecuencia.`));
           item.appendChild(text);
-          if (state.directory) {
-            const ids = manualInactive.map((r) => r.id).filter((id) => state.skills.some((s) => s.id === id));
+          if (state2.directory) {
+            const ids = manualInactive.map((r) => r.id).filter((id) => state2.skills.some((s) => s.id === id));
             if (ids.length) {
               const btn = document.createElement("button");
               btn.type = "button";
               btn.className = "btn small";
               btn.textContent = "Activar estas";
               btn.dataset.focusKey = "insight-activate-manual";
-              btn.disabled = state.saving;
+              btn.disabled = state2.saving;
               btn.addEventListener("click", async () => {
-                const next = /* @__PURE__ */ new Set([...state.active, ...ids]);
-                const saved = await persistActive(next, { silent: true });
+                const next = /* @__PURE__ */ new Set([...state2.active, ...ids]);
+                const saved = await app2.actions.persistActive(next, { silent: true });
                 if (saved) {
-                  showToast(`Activadas ${ids.length} skill${ids.length === 1 ? "" : "s"} con uso manual.`, "success", {
+                  showToast(app2, `Activadas ${ids.length} skill${ids.length === 1 ? "" : "s"} con uso manual.`, "success", {
                     actionLabel: "Deshacer",
-                    onAction: () => undoActive(),
+                    onAction: () => app2.actions.undoActive(),
                     duration: 7e3
                   });
                 }
@@ -12561,7 +12039,7 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
           list.appendChild(item);
         }
         box.appendChild(list);
-        els.usageContent.appendChild(box);
+        els2.usageContent.appendChild(box);
       }
       const grid = document.createElement("div");
       grid.className = "usage-grid";
@@ -12583,7 +12061,7 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
         row.className = "rank-row";
         row.dataset.focusKey = `rank:${item.id}`;
         row.title = `Abrir detalle de ${item.id}`;
-        row.addEventListener("click", () => openSkillFromUsage(item.id));
+        row.addEventListener("click", () => app2.actions.openSkillFromUsage(item.id));
         const pos = document.createElement("span");
         pos.className = "rank-pos";
         pos.textContent = `#${index + 1}`;
@@ -12649,7 +12127,7 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
           const value = baseAgg.heatmap[d][h];
           const cell = document.createElement("button");
           cell.type = "button";
-          const selected = state.usageSlot && state.usageSlot.day === d && state.usageSlot.hour === h;
+          const selected = state2.usageSlot && state2.usageSlot.day === d && state2.usageSlot.hour === h;
           cell.className = `heat-cell${value ? " has" : ""}${selected ? " selected" : ""}`;
           if (value) {
             const pct = Math.max(22, Math.round(value / Math.max(1, maxHeat) * 100));
@@ -12662,10 +12140,10 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
           cell.setAttribute("aria-pressed", String(Boolean(selected)));
           if (value) {
             cell.addEventListener("click", () => {
-              const same = state.usageSlot && state.usageSlot.day === d && state.usageSlot.hour === h;
-              state.usageSlot = same ? null : { day: d, hour: h };
-              state.usageDay = null;
-              renderAll();
+              const same = state2.usageSlot && state2.usageSlot.day === d && state2.usageSlot.hour === h;
+              state2.usageSlot = same ? null : { day: d, hour: h };
+              state2.usageDay = null;
+              app2.actions.renderAll();
             });
           } else {
             cell.disabled = true;
@@ -12726,7 +12204,7 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
       for (const [index, point] of baseAgg.trend.entries()) {
         const col = document.createElement("button");
         col.type = "button";
-        const selected = state.usageDay === point.day;
+        const selected = state2.usageDay === point.day;
         col.className = `trend-col${point.count === maxTrend && point.count > 0 ? " is-peak" : ""}${selected ? " selected" : ""}`;
         col.dataset.focusKey = `trend:${point.day}`;
         col.title = `${point.day} \xB7 ${point.count} uso${point.count === 1 ? "" : "s"}`;
@@ -12734,10 +12212,10 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
         col.setAttribute("aria-pressed", String(selected));
         if (point.count > 0) {
           col.addEventListener("click", () => {
-            const same = state.usageDay === point.day;
-            state.usageDay = same ? null : point.day;
-            state.usageSlot = null;
-            renderAll();
+            const same = state2.usageDay === point.day;
+            state2.usageDay = same ? null : point.day;
+            state2.usageSlot = null;
+            app2.actions.renderAll();
           });
         } else {
           col.disabled = true;
@@ -12761,7 +12239,7 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
       trendBox.appendChild(trendFoot);
       rightCol.appendChild(trendBox);
       grid.appendChild(rightCol);
-      els.usageContent.appendChild(grid);
+      els2.usageContent.appendChild(grid);
     }
     const privacy = document.createElement("details");
     privacy.className = "privacy-note";
@@ -12770,166 +12248,827 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
     const p = document.createElement("p");
     p.textContent = "Historial local en ~/.opencode-skills-bank/usage: solo IDs de skill, hora, proyecto, sesi\xF3n y origen; nunca prompts ni contenido. Retenci\xF3n: 90 d\xEDas. El historial anterior se importa con \xABImportar historial\xBB.";
     privacy.append(summary, p);
-    els.usageContent.appendChild(privacy);
+    els2.usageContent.appendChild(privacy);
   }
-  function renderControls() {
-    const noProject = !state.directory;
-    const busy = state.saving || state.loading;
-    const visible = filteredSkills();
-    const visibleAnyActive = visible.some((skill) => state.active.has(skill.id));
-    const visibleAnyInactive = visible.some((skill) => !state.active.has(skill.id));
-    const activeAll = activeEntries();
-    els.activateVisible.textContent = `Activar visibles (${visible.length})`;
-    els.activateVisible.disabled = busy || noProject || visible.length === 0 || !visibleAnyInactive;
-    els.deactivateVisible.textContent = `Desactivar visibles (${visible.length})`;
-    els.deactivateVisible.disabled = busy || noProject || visible.length === 0 || !visibleAnyActive;
-    els.deactivateAll.textContent = `Desactivar todas las activas (${activeAll.length})`;
-    els.deactivateAll.disabled = busy || noProject || activeAll.length === 0;
-    els.undoBtn.hidden = !state.undo;
-    els.undoBtn.disabled = busy || noProject;
-    if (els.undoBtn.hidden && els.bulkMenu.open) els.bulkMenu.open = false;
-    els.saveBank.disabled = state.saving;
-    els.reloadBank.disabled = state.loading;
-    els.refreshBtn.disabled = busy;
-    els.refreshBtn.textContent = state.loading ? "\u2026" : "\u21BB";
-    els.refreshBtn.setAttribute("aria-busy", String(state.loading));
-    els.sortSelect.value = state.sort;
-    els.categorySelect.value = state.categoryFilter;
-    if (document.activeElement !== els.search) els.search.value = state.query;
-  }
-  function captureUiState() {
+
+  // src/ui/render-all.js
+  function captureUiState(app2) {
+    const { els: els2 } = app2;
     const active2 = document.activeElement;
     return {
       focusKey: active2 && active2.dataset ? active2.dataset.focusKey || null : null,
-      list: els.list.scrollTop,
-      sidebar: els.sidebar.scrollTop,
-      detail: els.detailBody.scrollTop,
-      usage: els.usageContent.scrollTop,
-      project: els.projectContent.scrollTop
+      list: els2.list.scrollTop,
+      sidebar: els2.sidebar.scrollTop,
+      detail: els2.detailBody.scrollTop,
+      usage: els2.usageContent.scrollTop,
+      project: els2.projectContent.scrollTop
     };
   }
-  function restoreUiState(snap) {
-    els.list.scrollTop = snap.list;
-    els.sidebar.scrollTop = snap.sidebar;
-    els.detailBody.scrollTop = snap.detail;
-    els.usageContent.scrollTop = snap.usage;
-    els.projectContent.scrollTop = snap.project;
-    const key = pendingFocusKey || snap.focusKey;
-    pendingFocusKey = null;
+  function restoreUiState(app2, snap) {
+    const { els: els2 } = app2;
+    els2.list.scrollTop = snap.list;
+    els2.sidebar.scrollTop = snap.sidebar;
+    els2.detailBody.scrollTop = snap.detail;
+    els2.usageContent.scrollTop = snap.usage;
+    els2.projectContent.scrollTop = snap.project;
+    const key = app2.pendingFocusKey || snap.focusKey;
+    app2.pendingFocusKey = null;
     if (!key) return;
     if (key === "detail-close") {
-      els.closeDetail.focus({ preventScroll: true });
+      els2.closeDetail.focus({ preventScroll: true });
       return;
     }
     const selector = `[data-focus-key="${String(key).replace(/"/g, '\\"')}"]`;
     const target = document.querySelector(selector);
     if (target && typeof target.focus === "function") target.focus({ preventScroll: true });
   }
-  function renderAll() {
-    const snap = captureUiState();
-    renderVisibility();
-    renderError();
-    renderKpis();
-    renderStateFilters();
-    renderCategoryOptions();
-    renderPackages();
-    renderList();
-    renderDetail();
-    renderProject();
-    if (!els.usagePane.hidden) renderUsage();
-    renderControls();
-    restoreUiState(snap);
+  function renderAll(app2) {
+    const snap = captureUiState(app2);
+    renderVisibility(app2);
+    renderError(app2);
+    renderKpis(app2);
+    renderStateFilters(app2);
+    renderCategoryOptions(app2);
+    renderPackages(app2);
+    renderList(app2);
+    renderDetail(app2);
+    renderProject(app2);
+    if (!app2.els.usagePane.hidden) renderUsage(app2);
+    renderControls(app2);
+    restoreUiState(app2, snap);
   }
-  function openPanel(name) {
-    const isBank = name === "bank";
-    const open = isBank ? els.bankPanel.hidden : els.helpPanel.hidden;
-    closePanels(false);
-    if (!open) return;
-    if (isBank) {
-      els.bankPanel.hidden = false;
-      els.bankBtn.setAttribute("aria-expanded", "true");
-      els.bankError.hidden = true;
+
+  // src/ui/elements.js
+  function getElements() {
+    return {
+      project: document.querySelector("#project"),
+      helpBtn: document.querySelector("#helpBtn"),
+      helpClose: document.querySelector("#helpClose"),
+      bankBtn: document.querySelector("#bankBtn"),
+      bankClose: document.querySelector("#bankClose"),
+      refreshBtn: document.querySelector("#refreshBtn"),
+      bankPanel: document.querySelector("#bankPanel"),
+      bankPath: document.querySelector("#bankPath"),
+      bankError: document.querySelector("#bankError"),
+      saveBank: document.querySelector("#saveBank"),
+      reloadBank: document.querySelector("#reloadBank"),
+      helpPanel: document.querySelector("#helpPanel"),
+      configPathLabel: document.querySelector("#configPathLabel"),
+      error: document.querySelector("#error"),
+      errorTitle: document.querySelector("#errorTitle"),
+      errorText: document.querySelector("#errorText"),
+      errorDetails: document.querySelector("#errorDetails"),
+      errorCode: document.querySelector("#errorCode"),
+      errorRetry: document.querySelector("#errorRetry"),
+      errorDismiss: document.querySelector("#errorDismiss"),
+      projectNotice: document.querySelector("#projectNotice"),
+      compactSummary: document.querySelector("#compactSummary"),
+      cActive: document.querySelector("#cActive"),
+      cTotal: document.querySelector("#cTotal"),
+      cTokens: document.querySelector("#cTokens"),
+      cSavings: document.querySelector("#cSavings"),
+      cBudget: document.querySelector("#cBudget"),
+      cMeter: document.querySelector("#cMeter"),
+      cMeterWrap: document.querySelector("#cMeterWrap"),
+      kpis: document.querySelector("#kpis"),
+      kpiActive: document.querySelector("#kpiActive"),
+      kpiActiveSub: document.querySelector("#kpiActiveSub"),
+      kpiTokensCard: document.querySelector("#kpiTokensCard"),
+      kpiBudgetBadge: document.querySelector("#kpiBudgetBadge"),
+      kpiTokens: document.querySelector("#kpiTokens"),
+      kpiTokensSub: document.querySelector("#kpiTokensSub"),
+      kpiMeter: document.querySelector("#kpiMeter"),
+      kpiMeterWrap: document.querySelector("#kpiMeterWrap"),
+      kpiSavings: document.querySelector("#kpiSavings"),
+      kpiSavingsSub: document.querySelector("#kpiSavingsSub"),
+      kpiPackages: document.querySelector("#kpiPackages"),
+      kpiPackagesSub: document.querySelector("#kpiPackagesSub"),
+      compactTabs: document.querySelector("#compactTabs"),
+      expandedTabs: document.querySelector("#expandedTabs"),
+      ctabSkills: document.querySelector("#ctabSkills"),
+      ctabPackages: document.querySelector("#ctabPackages"),
+      ctabProject: document.querySelector("#ctabProject"),
+      etabProject: document.querySelector("#etabProject"),
+      managePane: document.querySelector("#managePane"),
+      sidebar: document.querySelector("#sidebar"),
+      packages: document.querySelector("#packages"),
+      packageCount: document.querySelector("#packageCount"),
+      search: document.querySelector("#search"),
+      stateFilters: document.querySelector("#stateFilters"),
+      categorySelect: document.querySelector("#categorySelect"),
+      sortSelect: document.querySelector("#sortSelect"),
+      resultCount: document.querySelector("#resultCount"),
+      bulkMenu: document.querySelector("#bulkMenu"),
+      activateVisible: document.querySelector("#activateVisible"),
+      deactivateVisible: document.querySelector("#deactivateVisible"),
+      deactivateAll: document.querySelector("#deactivateAll"),
+      undoBtn: document.querySelector("#undoBtn"),
+      list: document.querySelector("#list"),
+      detailPane: document.querySelector("#detailPane"),
+      closeDetail: document.querySelector("#closeDetail"),
+      detailBody: document.querySelector("#detailBody"),
+      packagesPane: document.querySelector("#packagesPane"),
+      packagesCompact: document.querySelector("#packagesCompact"),
+      projectPane: document.querySelector("#projectPane"),
+      projectContent: document.querySelector("#projectContent"),
+      usagePane: document.querySelector("#usagePane"),
+      usageContent: document.querySelector("#usageContent"),
+      confirmDialog: document.querySelector("#confirmDialog"),
+      confirmTitle: document.querySelector("#confirmTitle"),
+      confirmBody: document.querySelector("#confirmBody"),
+      confirmOk: document.querySelector("#confirmOk"),
+      confirmCancel: document.querySelector("#confirmCancel"),
+      toast: document.querySelector("#toast"),
+      toastMsg: document.querySelector("#toastMsg"),
+      toastAction: document.querySelector("#toastAction"),
+      toastClose: document.querySelector("#toastClose")
+    };
+  }
+
+  // src/main.js
+  var host = createOpenChamberHost();
+  var els = getElements();
+  var DEFAULT_BANK = "~/Documents/opencode-skills";
+  var state = {
+    directory: null,
+    surface: "page",
+    layout: "expanded",
+    bankPath: DEFAULT_BANK,
+    initialized: false,
+    loadedOnce: false,
+    uiLoaded: false,
+    loading: false,
+    saving: false,
+    invoking: false,
+    error: "",
+    errorTitle: "",
+    errorRetry: null,
+    compactTab: "skills",
+    expandedTab: "manage",
+    query: "",
+    stateFilter: "all",
+    categoryFilter: "all",
+    sort: "name",
+    selectedId: null,
+    detailOpen: false,
+    skills: [],
+    packages: {},
+    active: /* @__PURE__ */ new Set(),
+    managedExternal: /* @__PURE__ */ new Set(),
+    discovered: { external: [], matched: [], unreadable: [] },
+    configPath: ".opencode/opencode.json",
+    configText: "",
+    config: {},
+    previewCache: /* @__PURE__ */ new Map(),
+    previewId: null,
+    previewContent: "",
+    previewLoading: false,
+    previewError: "",
+    usageEvents: [],
+    usageErrors: [],
+    usageRange: 30,
+    usageScope: "project",
+    usageSlot: null,
+    usageDay: null,
+    usageLoading: false,
+    importing: false,
+    undo: null,
+    toastTimer: null,
+    toastActionHandler: null
+  };
+  var app = {
+    host,
+    state,
+    els,
+    actions: {},
+    pendingFocusKey: null
+  };
+  var uiSaveTimer = null;
+  function saveUiState() {
+    if (uiSaveTimer) clearTimeout(uiSaveTimer);
+    uiSaveTimer = setTimeout(() => {
+      host.storage.set("uiState", {
+        compactTab: state.compactTab,
+        expandedTab: state.expandedTab,
+        query: state.query,
+        stateFilter: state.stateFilter,
+        categoryFilter: state.categoryFilter,
+        sort: state.sort,
+        selectedId: state.selectedId,
+        usageRange: state.usageRange,
+        usageScope: state.usageScope
+      }).catch(() => {
+      });
+    }, 250);
+  }
+  function clearFilters() {
+    state.query = "";
+    state.stateFilter = "all";
+    state.categoryFilter = "all";
+    els.search.value = "";
+    saveUiState();
+    renderAll(app);
+    els.search.focus();
+  }
+  async function loadUsageRaw() {
+    state.usageLoading = true;
+    try {
+      const res = await readUsageEvents(host);
+      state.usageEvents = res.events;
+      state.usageErrors = res.errors;
+    } catch (error) {
+      state.usageErrors = [errorText2(error)];
+    } finally {
+      state.usageLoading = false;
+    }
+  }
+  async function importHistory() {
+    if (state.importing) return;
+    state.importing = true;
+    renderAll(app);
+    try {
+      const response = await requestHistoryImport(host, state.bankPath);
+      let data = null;
+      try {
+        data = JSON.parse(response.body);
+      } catch {
+        data = null;
+      }
+      if (!data || data.ok === false || response.status >= 400) {
+        throw new Error(data?.error || `HTTP ${response.status}`);
+      }
+      await loadUsageRaw();
+      showToast(
+        app,
+        `Historial importado: ${data.imported} eventos de ${data.allowedSkills ?? "todas las"} skills del banco.`,
+        "success"
+      );
+    } catch (error) {
+      const code = error && typeof error === "object" ? error.code : "";
+      if (code === "NO_SERVICE") {
+        showToast(
+          app,
+          "El servicio local no est\xE1 aprobado o no est\xE1 disponible. Activa el permiso \xABEjecutar un servicio local\xBB en Settings \u2192 Extensions.",
+          "error"
+        );
+      } else {
+        showToast(app, `No se pudo importar el historial: ${errorText2(error)}`, "error");
+      }
+    } finally {
+      state.importing = false;
+      renderAll(app);
+    }
+  }
+  async function clearUsageHistory() {
+    const ok = await confirmAction(app, {
+      title: "\xBFBorrar el historial de uso?",
+      body: "Se eliminar\xE1n los registros locales de uso de los \xFAltimos 90 d\xEDas.\nNo afecta a tus skills ni a su configuraci\xF3n.",
+      confirmLabel: "Borrar historial",
+      danger: true
+    });
+    if (!ok) return;
+    try {
+      await clearUsageEvents(host);
+      await loadUsageRaw();
+      showToast(app, "Historial de uso borrado.", "info");
+    } catch (error) {
+      setError(app, errorText2(error), { title: "No se pudo borrar el historial de uso" });
+    }
+    renderAll(app);
+  }
+  async function loadAll() {
+    if (state.loading) return;
+    state.loading = true;
+    state.error = "";
+    state.errorTitle = "";
+    state.errorRetry = null;
+    renderAll(app);
+    try {
+      const saved = await host.storage.get("bankPath");
+      if (typeof saved === "string" && saved.trim()) {
+        try {
+          state.bankPath = normalizeBankPath(saved);
+        } catch {
+          state.bankPath = DEFAULT_BANK;
+        }
+      }
+      els.bankPath.value = state.bankPath;
+      const bank = await loadBank(host, state.bankPath);
+      state.skills = bank.skills;
+      state.packages = bank.packages;
+      state.previewCache.clear();
+      state.previewId = null;
+      state.previewContent = "";
+      state.previewError = "";
+      if (state.directory) {
+        const projectConfig = await readProjectConfig(host);
+        state.configPath = projectConfig.path;
+        state.configText = projectConfig.text;
+        state.config = projectConfig.config;
+        state.active = activeFromConfig(projectConfig.config);
+        state.managedExternal = await loadConsent(host, state.directory);
+        try {
+          state.discovered = await discoverProjectSkills(host, {
+            config: projectConfig.config,
+            bankPath: state.bankPath,
+            bankSkillIds: new Set(state.skills.map((s) => s.id))
+          });
+        } catch {
+          state.discovered = { external: [], matched: [], unreadable: [] };
+        }
+      } else {
+        state.active = /* @__PURE__ */ new Set();
+        state.managedExternal = /* @__PURE__ */ new Set();
+        state.discovered = { external: [], matched: [], unreadable: [] };
+        state.configPath = ".opencode/opencode.json";
+        state.configText = "";
+        state.config = {};
+      }
+      await loadUsageRaw();
+      const cats = new Set(state.skills.map((s) => s.category || "otros"));
+      if (state.categoryFilter !== "all" && !cats.has(state.categoryFilter)) state.categoryFilter = "all";
+      const ids = new Set(state.skills.map((s) => s.id));
+      if (!state.selectedId || !ids.has(state.selectedId)) {
+        const firstActive = state.skills.find((skill) => state.active.has(skill.id));
+        state.selectedId = firstActive?.id || state.skills[0]?.id || null;
+      }
+      if (state.selectedId) void loadPreview(state.selectedId);
+    } catch (error) {
+      setError(app, errorText2(error), {
+        title: "No se pudo cargar el banco o la configuraci\xF3n",
+        onRetry: () => void loadAll()
+      });
+    } finally {
+      state.loading = false;
+      state.loadedOnce = true;
+      renderAll(app);
+    }
+  }
+  async function saveBankPath() {
+    if (state.saving) return;
+    state.saving = true;
+    state.error = "";
+    els.bankError.hidden = true;
+    try {
+      let next;
+      try {
+        next = normalizeBankPath(els.bankPath.value);
+      } catch (error) {
+        els.bankError.hidden = false;
+        els.bankError.textContent = errorText2(error);
+        els.bankPath.focus();
+        return;
+      }
+      const info = await host.stat(`${next}/skills`);
+      if (info.kind !== "directory") throw new Error(`No existe la carpeta ${next}/skills`);
+      await host.storage.set("bankPath", next);
+      state.bankPath = next;
+      showToast(app, "Ruta del banco guardada.", "success");
+      closePanels(app, false);
+      await loadAll();
+    } catch (error) {
+      els.bankError.hidden = false;
+      els.bankError.textContent = errorText2(error);
       els.bankPath.focus();
-      els.bankPath.select();
+    } finally {
+      state.saving = false;
+      renderAll(app);
+    }
+  }
+  async function persistActive(nextActive, options = {}) {
+    if (!state.directory) {
+      setError(app, "Abre un proyecto para activar skills.", { title: "Sin proyecto abierto" });
+      renderAll(app);
+      return false;
+    }
+    if (state.saving) return false;
+    state.saving = true;
+    state.error = "";
+    state.errorTitle = "";
+    state.errorRetry = null;
+    const previous = new Set(state.active);
+    const previousManaged = new Set(state.managedExternal);
+    const managed = options.managedOverride || state.managedExternal;
+    renderAll(app);
+    try {
+      const persisted = await persistProjectConfig(host, state, nextActive, managed, options.removeRuleIds || []);
+      state.configPath = persisted.path;
+      state.configText = persisted.text;
+      state.config = persisted.config;
+      state.active = activeFromConfig(persisted.config);
+      if (options.managedOverride) {
+        state.managedExternal = new Set(managed);
+        await saveConsent(host, state.directory, state.managedExternal);
+      }
+      state.undo = options.clearUndo ? null : { active: previous, managed: previousManaged, selectedId: state.selectedId };
+      const count = activeEntries(state).length;
+      if (!options.silent) {
+        showToast(
+          app,
+          `Configuraci\xF3n aplicada: ${count} skill${count === 1 ? "" : "s"} activa${count === 1 ? "" : "s"}.`,
+          "success",
+          {
+            actionLabel: state.undo ? "Deshacer" : void 0,
+            onAction: state.undo ? () => undoActive() : void 0,
+            duration: 7e3
+          }
+        );
+      }
+      void appendExtensionEvent(host, {
+        ts: (/* @__PURE__ */ new Date()).toISOString(),
+        event: "active_changed",
+        project: state.directory,
+        activeIds: [...state.active]
+      }).catch(() => {
+      });
+      return true;
+    } catch (error) {
+      state.active = previous;
+      state.managedExternal = previousManaged;
+      setError(app, errorText2(error), {
+        title: "No se pudo guardar la configuraci\xF3n del proyecto. No se aplic\xF3 ning\xFAn cambio."
+      });
+      return false;
+    } finally {
+      state.saving = false;
+      renderAll(app);
+    }
+  }
+  async function toggleSkill(id, checked) {
+    const next = new Set(state.active);
+    if (checked) next.add(id);
+    else next.delete(id);
+    await persistActive(next);
+  }
+  async function setVisibleActive(active2) {
+    const visible = filteredSkills(state);
+    const next = new Set(state.active);
+    for (const skill of visible) {
+      if (active2) next.add(skill.id);
+      else next.delete(skill.id);
+    }
+    const changed = visible.some((skill) => state.active.has(skill.id) !== active2);
+    if (!changed) {
+      showToast(
+        app,
+        active2 ? "Todas las skills visibles ya est\xE1n activas." : "Todas las skills visibles ya est\xE1n inactivas.",
+        "info"
+      );
+      return;
+    }
+    const ok = await persistActive(next, { silent: true });
+    if (ok) {
+      showToast(
+        app,
+        `${active2 ? "Activadas" : "Desactivadas"} ${visible.length} skill${visible.length === 1 ? "" : "s"} visibles.`,
+        "success",
+        { actionLabel: "Deshacer", onAction: () => undoActive(), duration: 7e3 }
+      );
+    }
+  }
+  async function deactivateAll() {
+    const active2 = activeEntries(state);
+    if (!active2.length) return;
+    const okConfirm = await confirmAction(app, {
+      title: "\xBFDesactivar todas las skills activas?",
+      body: `Se desactivar\xE1n ${active2.length} skill${active2.length === 1 ? "" : "s"} (incluidas las externas gestionadas).
+Coste actual: ${formatTokens(activeTokensFor(active2))} tok/sesi\xF3n.`,
+      confirmLabel: "Desactivar todas",
+      danger: true
+    });
+    if (!okConfirm) return;
+    const ok = await persistActive(/* @__PURE__ */ new Set(), { silent: true });
+    if (ok) {
+      showToast(app, "Todas las skills quedaron inactivas.", "success", {
+        actionLabel: "Deshacer",
+        onAction: () => undoActive(),
+        duration: 7e3
+      });
+    }
+  }
+  async function undoActive() {
+    if (!state.undo) return;
+    const snapshot = state.undo;
+    const ok = await persistActive(new Set(snapshot.active), {
+      clearUndo: true,
+      managedOverride: new Set(snapshot.managed),
+      silent: true
+    });
+    if (ok) showToast(app, "Cambios deshechos.", "success");
+  }
+  async function applyPackage(name, mode) {
+    const pkg = state.packages[name];
+    if (!pkg || !Array.isArray(pkg.skills)) return;
+    const validIds = new Set(state.skills.map((s) => s.id));
+    const ids = pkg.skills.filter((id) => typeof id === "string" && validIds.has(id));
+    if (!ids.length) return;
+    const bankIds = new Set(state.skills.map((s) => s.id));
+    const currentBankActive = state.skills.filter((s) => state.active.has(s.id));
+    let next;
+    if (mode === "replace") {
+      const targetSet = new Set(ids);
+      const removed = currentBankActive.filter((s) => !targetSet.has(s.id));
+      const added = state.skills.filter((s) => targetSet.has(s.id) && !state.active.has(s.id));
+      if (!removed.length && !added.length) {
+        showToast(app, `El paquete \xAB${name}\xBB ya est\xE1 activo completo.`, "info");
+        return;
+      }
+      const externalActive = managedExternalSkills(state).filter((s) => state.active.has(s.id));
+      const before = activeTokensFor([...currentBankActive, ...externalActive]);
+      const after = activeTokensFor([...state.skills.filter((s) => targetSet.has(s.id)), ...externalActive]);
+      const delta = after - before;
+      const okConfirm = await confirmAction(app, {
+        title: `\xBFReemplazar las skills activas del banco por \xAB${name}\xBB?`,
+        body: `Se desactivar\xE1n ${removed.length} skill${removed.length === 1 ? "" : "s"} del banco y se activar\xE1n ${added.length}.
+Coste estimado: ${formatTokens(after)} tok/sesi\xF3n (antes ${formatTokens(before)}; ${delta >= 0 ? "+" : "\u2212"}${formatTokens(Math.abs(delta))}).
+Las skills externas gestionadas no se modifican.`,
+        confirmLabel: "Reemplazar"
+      });
+      if (!okConfirm) return;
+      next = new Set([...state.active].filter((id) => !bankIds.has(id)));
+      for (const id of ids) next.add(id);
     } else {
-      els.helpPanel.hidden = false;
-      els.helpBtn.setAttribute("aria-expanded", "true");
-      els.helpClose.focus();
+      next = /* @__PURE__ */ new Set([...state.active, ...ids]);
+    }
+    const ok = await persistActive(next, { silent: true });
+    if (ok) {
+      showToast(app, `Paquete \xAB${name}\xBB ${mode === "replace" ? "aplicado" : "sumado"}.`, "success", {
+        actionLabel: "Deshacer",
+        onAction: () => undoActive(),
+        duration: 7e3
+      });
     }
   }
-  function closePanels(restoreFocus = true) {
-    const wasBank = !els.bankPanel.hidden;
-    const wasHelp = !els.helpPanel.hidden;
-    els.bankPanel.hidden = true;
-    els.helpPanel.hidden = true;
-    els.bankBtn.setAttribute("aria-expanded", "false");
-    els.helpBtn.setAttribute("aria-expanded", "false");
-    if (restoreFocus) {
-      if (wasBank) els.bankBtn.focus();
-      else if (wasHelp) els.helpBtn.focus();
+  async function permitExternal(id) {
+    const nextManaged = new Set(state.managedExternal);
+    nextManaged.add(id);
+    const ok = await persistActive(new Set(state.active), { managedOverride: nextManaged, silent: true });
+    if (ok) {
+      showToast(app, `Gesti\xF3n permitida para \xAB${id}\xBB. Queda inactiva (0 tokens); act\xEDvala con el switch.`, "success", {
+        actionLabel: "Deshacer",
+        onAction: () => undoActive(),
+        duration: 7e3
+      });
     }
   }
-  function closeTransient() {
-    if (els.bulkMenu.open) {
-      els.bulkMenu.open = false;
-      return true;
+  async function revokeExternal(id) {
+    const okConfirm = await confirmAction(app, {
+      title: `\xBFDejar de gestionar \xAB${id}\xBB?`,
+      body: "Se quitar\xE1n sus reglas allow/deny y dejar\xE1 de estar activa desde Skills Bank. La skill volver\xE1 a quedar disponible por defecto fuera del control del banco.\nNo se borra ning\xFAn archivo de la skill.",
+      confirmLabel: "Dejar de gestionar",
+      danger: true
+    });
+    if (!okConfirm) return;
+    const nextManaged = new Set(state.managedExternal);
+    nextManaged.delete(id);
+    const nextActive = new Set(state.active);
+    nextActive.delete(id);
+    const ok = await persistActive(nextActive, {
+      managedOverride: nextManaged,
+      removeRuleIds: [id],
+      silent: true
+    });
+    if (ok) {
+      showToast(app, `\xAB${id}\xBB ya no es gestionada por Skills Bank.`, "success", {
+        actionLabel: "Deshacer",
+        onAction: () => undoActive(),
+        duration: 7e3
+      });
     }
-    if (!els.bankPanel.hidden || !els.helpPanel.hidden) {
-      closePanels(true);
-      return true;
+  }
+  async function toggleExternal(id, checked) {
+    const next = new Set(state.active);
+    if (checked) next.add(id);
+    else next.delete(id);
+    await persistActive(next);
+  }
+  async function loadPreview(id) {
+    if (state.previewCache.has(id)) {
+      state.previewId = id;
+      state.previewContent = state.previewCache.get(id);
+      state.previewLoading = false;
+      state.previewError = "";
+      renderDetail(app);
+      return;
     }
-    if (state.layout === "compact" && state.detailOpen) {
-      closeDetail();
-      return true;
+    state.previewId = id;
+    state.previewContent = "";
+    state.previewLoading = true;
+    state.previewError = "";
+    renderDetail(app);
+    try {
+      const content = await loadSkillContent(host, state.bankPath, id);
+      state.previewCache.set(id, content);
+      if (state.selectedId === id && state.previewId === id) {
+        state.previewContent = content;
+        state.previewLoading = false;
+        state.previewError = "";
+      }
+    } catch (error) {
+      if (state.selectedId === id && state.previewId === id) {
+        state.previewLoading = false;
+        state.previewError = errorText2(error);
+      }
     }
-    if (!els.toast.hidden) {
-      hideToast();
-      return true;
+    if (state.selectedId === id) renderDetail(app);
+  }
+  function selectSkill(id) {
+    state.selectedId = id;
+    state.detailOpen = true;
+    state.previewId = id;
+    state.previewContent = "";
+    state.previewLoading = true;
+    state.previewError = "";
+    if (state.layout === "compact") app.pendingFocusKey = "detail-close";
+    saveUiState();
+    renderAll(app);
+    void loadPreview(id);
+  }
+  function closeDetail() {
+    state.detailOpen = false;
+    els.detailPane.classList.remove("open");
+    if (state.layout === "compact" && state.selectedId) app.pendingFocusKey = `row:${state.selectedId}`;
+    renderAll(app);
+  }
+  async function invokeSkill(skill) {
+    if (state.invoking) return;
+    state.invoking = true;
+    state.error = "";
+    state.errorTitle = "";
+    state.errorRetry = null;
+    renderDetail(app);
+    try {
+      if (!state.directory) throw new Error("Abre un proyecto y una sesi\xF3n para invocar una skill.");
+      const content = await loadSkillContent(host, state.bankPath, skill.id);
+      const { body } = splitFrontmatter(content);
+      const header = `[Skill "${skill.id}" invocada bajo demanda desde el banco personal]
+Directorio base de esta skill: ${state.bankPath}/skills/${skill.id}
+Usa ese directorio como base para cualquier archivo relativo referenciado por la skill.
+
+`;
+      let text = header + body.trim();
+      if (text.length > 14e3) {
+        text = header + `Lee y aplica las instrucciones completas de la skill desde:
+${state.bankPath}/skills/${skill.id}/SKILL.md
+
+Resumen/descripcion: ${skill.description}`;
+      }
+      await host.compose({ text, mode: "replace" });
+      try {
+        await appendExtensionEvent(host, {
+          ts: (/* @__PURE__ */ new Date()).toISOString(),
+          event: "skill_loaded",
+          project: state.directory,
+          skillId: skill.id,
+          trigger: "manual"
+        });
+        await loadUsageRaw();
+      } catch {
+      }
+      showToast(app, `Invocaci\xF3n de \xAB${skill.id}\xBB colocada en el chat. Pulsa enviar para aplicarla.`, "success");
+    } catch (error) {
+      setError(app, errorText2(error), { title: "No se pudo invocar la skill" });
+    } finally {
+      state.invoking = false;
+      renderAll(app);
     }
-    return false;
+  }
+  async function copyId(skill) {
+    try {
+      await host.writeClipboard(skill.id);
+      showToast(app, `ID copiado: ${skill.id}`, "success");
+    } catch (error) {
+      showToast(app, `No se pudo copiar: ${errorText2(error)}`, "error");
+    }
+  }
+  function openSkillFromUsage(id) {
+    const exists = state.skills.some((skill) => skill.id === id);
+    if (!exists) {
+      showToast(app, `\xAB${id}\xBB ya no est\xE1 en el banco actual.`, "info");
+      return;
+    }
+    state.selectedId = id;
+    state.detailOpen = true;
+    if (state.layout === "compact") {
+      state.compactTab = "skills";
+      app.pendingFocusKey = "detail-close";
+    } else {
+      app.pendingFocusKey = `row:${id}`;
+    }
+    saveUiState();
+    renderAll(app);
+    if (!state.previewCache.has(id)) void loadPreview(id);
+  }
+  async function copyUsageReport(agg, scopeLabel, filterLabel) {
+    const lines = [
+      "Skills Bank \u2014 Informe de uso",
+      `Periodo: \xFAltimos ${agg.rangeDays} d\xEDas`,
+      `Alcance: ${scopeLabel}`,
+      `Filtro: ${filterLabel || "ninguno"}`,
+      `Invocaciones: ${agg.totalLoads} (${agg.autoCount} auto \xB7 ${agg.manualCount} manual)`,
+      `Tokens estimados por uso: ${formatTokens(agg.ranking.reduce((sum, item) => sum + item.estTokens, 0))}`,
+      "",
+      "Ranking de uso:"
+    ];
+    if (!agg.ranking.length) lines.push("  (sin registros en el periodo)");
+    for (const [index, item] of agg.ranking.slice(0, 30).entries()) {
+      lines.push(
+        `${index + 1}. ${item.id} \u2014 ${item.total} usos (${item.auto} auto, ${item.manual} manual) \xB7 ${formatTokens(item.estTokens)} tok est. \xB7 \xFAltima ${formatLastUsedForReport(item.lastUsed)}`
+      );
+    }
+    if (agg.ranking.length > 30) lines.push(`\u2026 y ${agg.ranking.length - 30} skills m\xE1s.`);
+    try {
+      await host.writeClipboard(lines.join("\n"));
+      showToast(app, "Informe de uso copiado al portapapeles.", "success");
+    } catch (error) {
+      showToast(app, `No se pudo copiar el informe: ${errorText2(error)}`, "error");
+    }
+  }
+  function formatLastUsedForReport(ts) {
+    if (!ts) return "nunca";
+    const date = new Date(ts);
+    return Number.isNaN(date.getTime()) ? "\u2014" : date.toLocaleString();
+  }
+  function updateLayout(surface) {
+    state.surface = surface || state.surface;
+    const compact = state.surface === "panel" || window.matchMedia("(max-width: 1024px)").matches;
+    const next = compact ? "compact" : "expanded";
+    const changed = state.layout !== next;
+    state.layout = next;
+    document.body.dataset.layout = next;
+    return changed;
+  }
+  var actions = {
+    renderAll: () => renderAll(app),
+    saveUiState,
+    loadAll,
+    loadUsageRaw,
+    importHistory,
+    clearUsageHistory,
+    saveBankPath,
+    persistActive,
+    toggleSkill,
+    setVisibleActive,
+    deactivateAll,
+    undoActive,
+    applyPackage,
+    permitExternal,
+    revokeExternal,
+    toggleExternal,
+    loadPreview,
+    selectSkill,
+    closeDetail,
+    invokeSkill,
+    copyId,
+    openSkillFromUsage,
+    copyUsageReport,
+    openPanel: (name) => openPanel(app, name),
+    clearFilters
+  };
+  app.actions = actions;
+  function closePanelsAction(restoreFocus = true) {
+    closePanels(app, restoreFocus);
+  }
+  function closeTransientAction() {
+    return closeTransient(app);
   }
   els.saveBank.addEventListener("click", saveBankPath);
   els.reloadBank.addEventListener("click", () => void loadAll());
   els.refreshBtn.addEventListener("click", () => void loadAll());
-  els.bankBtn.addEventListener("click", () => openPanel("bank"));
-  els.helpBtn.addEventListener("click", () => openPanel("help"));
-  els.bankClose.addEventListener("click", () => closePanels(true));
-  els.helpClose.addEventListener("click", () => closePanels(true));
+  els.bankBtn.addEventListener("click", () => openPanel(app, "bank"));
+  els.helpBtn.addEventListener("click", () => openPanel(app, "help"));
+  els.bankClose.addEventListener("click", () => closePanelsAction(true));
+  els.helpClose.addEventListener("click", () => closePanelsAction(true));
   els.errorDismiss.addEventListener("click", () => {
-    state.error = "";
-    state.errorTitle = "";
-    state.errorRetry = null;
-    renderAll();
+    setError(app, "");
+    renderAll(app);
   });
   els.errorRetry.addEventListener("click", () => {
     const retry = state.errorRetry;
-    state.error = "";
-    state.errorTitle = "";
-    state.errorRetry = null;
+    setError(app, "");
     if (retry) retry();
-    else renderAll();
+    else renderAll(app);
   });
-  els.toastClose.addEventListener("click", hideToast);
+  els.toastClose.addEventListener("click", () => hideToast(app));
   els.toastAction.addEventListener("click", () => {
     const action = state.toastActionHandler;
-    hideToast();
+    hideToast(app);
     if (action) action();
   });
   els.search.addEventListener("input", () => {
     state.query = els.search.value;
     saveUiState();
-    renderList();
-    renderControls();
+    renderAll(app);
   });
   els.categorySelect.addEventListener("change", () => {
     state.categoryFilter = els.categorySelect.value;
     saveUiState();
-    renderAll();
+    renderAll(app);
   });
   els.sortSelect.addEventListener("change", () => {
     state.sort = els.sortSelect.value;
     saveUiState();
-    renderAll();
+    renderAll(app);
   });
   els.activateVisible.addEventListener("click", () => {
     els.bulkMenu.open = false;
@@ -12948,7 +13087,7 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       if (els.confirmDialog.open) return;
-      if (closeTransient()) event.preventDefault();
+      if (closeTransientAction()) event.preventDefault();
     }
   });
   document.addEventListener("click", (event) => {
@@ -12960,7 +13099,7 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
     if (els.bankPanel.contains(event.target) || els.helpPanel.contains(event.target)) return;
     if (event.target === els.bankBtn || event.target.closest("#bankBtn")) return;
     if (event.target === els.helpBtn || event.target.closest("#helpBtn")) return;
-    closePanels(false);
+    closePanelsAction(false);
   });
   for (const btn of els.compactTabs.querySelectorAll("[data-ctab]")) {
     btn.dataset.focusKey = `ctab:${btn.dataset.ctab}`;
@@ -12968,8 +13107,8 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
       state.compactTab = btn.dataset.ctab;
       state.detailOpen = false;
       saveUiState();
-      if (state.compactTab === "usage") void loadUsageRaw().then(() => renderAll());
-      else renderAll();
+      if (state.compactTab === "usage") void loadUsageRaw().then(() => renderAll(app));
+      else renderAll(app);
     });
   }
   for (const btn of els.expandedTabs.querySelectorAll("[data-etab]")) {
@@ -12977,35 +13116,15 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
     btn.addEventListener("click", () => {
       state.expandedTab = btn.dataset.etab;
       saveUiState();
-      if (state.expandedTab === "usage") void loadUsageRaw().then(() => renderAll());
-      else renderAll();
+      if (state.expandedTab === "usage") void loadUsageRaw().then(() => renderAll(app));
+      else renderAll(app);
     });
   }
   window.addEventListener("resize", () => {
     const changed = updateLayout(state.surface);
-    if (changed) renderAll();
+    if (changed) renderAll(app);
   });
-  function initStaticFocusKeys() {
-    const pairs2 = [
-      [els.search, "search"],
-      [els.categorySelect, "category"],
-      [els.sortSelect, "sort"],
-      [els.bankPath, "bank-path"],
-      [els.saveBank, "bank-save"],
-      [els.reloadBank, "bank-reload"],
-      [els.refreshBtn, "refresh"],
-      [els.bankBtn, "bank-btn"],
-      [els.helpBtn, "help-btn"],
-      [els.bankClose, "bank-close"],
-      [els.helpClose, "help-close"],
-      [els.closeDetail, "close-detail"],
-      [els.undoBtn, "undo"],
-      [els.activateVisible, "bulk-activate"],
-      [els.deactivateVisible, "bulk-deactivate"],
-      [els.deactivateAll, "bulk-deactivate-all"]
-    ];
-    for (const [el2, key] of pairs2) if (el2) el2.dataset.focusKey = key;
-  }
+  initStaticFocusKeys(app);
   async function init() {
     if (!state.uiLoaded) {
       state.uiLoaded = true;
@@ -13028,7 +13147,6 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
     }
     await loadAll();
   }
-  initStaticFocusKeys();
   host.onReady((ctx) => {
     applyHostReady(ctx, document.documentElement);
     updateLayout(ctx.surface);
@@ -13044,9 +13162,9 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
       state.selectedId = state.selectedId || null;
       void init();
     } else {
-      renderAll();
+      renderAll(app);
     }
   });
   updateLayout("page");
-  renderAll();
+  renderAll(app);
 })();

@@ -6,7 +6,7 @@ import {
   activeFromConfig,
   buildNextConfig,
   applyConfigEdits,
-} from "../src/config.js";
+} from "../src/domain/config.js";
 
 test("normalizeBankPath accepts supported bank roots and trims slashes", () => {
   assert.equal(normalizeBankPath("~/Documents/opencode-skills/"), "~/Documents/opencode-skills");
