@@ -22,6 +22,7 @@ import {
   managedExternalSkills,
   splitFrontmatter,
 } from "./domain/skills.js";
+import { skillEffect } from "./domain/config.js";
 import { formatTokens, errorText } from "./ui/format.js";
 import {
   confirmAction,
@@ -235,7 +236,12 @@ async function loadAll() {
           config: projectConfig.config,
           bankPath: state.bankPath,
           bankSkillIds: new Set(state.skills.map((s) => s.id)),
+          directory: state.directory,
         });
+        // Skills del banco ya presentes en el proyecto sin regla explícita: OpenCode las expone por defecto.
+        for (const skill of state.discovered.matched) {
+          if (skillEffect(projectConfig.config, skill.id) === null) state.active.add(skill.id);
+        }
       } catch {
         state.discovered = { external: [], matched: [], unreadable: [] };
       }
@@ -853,6 +859,15 @@ host.onReady((ctx) => {
     renderAll(app);
   }
 });
+
+setInterval(async () => {
+  if (document.hidden || els.usagePane.hidden || state.usageLoading || state.importing || state.loading) return;
+  const previousCount = state.usageEvents.length;
+  const previousLast = state.usageEvents.length ? state.usageEvents[state.usageEvents.length - 1].ts : "";
+  await loadUsageRaw();
+  const last = state.usageEvents.length ? state.usageEvents[state.usageEvents.length - 1].ts : "";
+  if (state.usageEvents.length !== previousCount || last !== previousLast) renderAll(app);
+}, 15000);
 
 updateLayout("page");
 renderAll(app);

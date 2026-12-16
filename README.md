@@ -27,7 +27,8 @@ Extensión ligera para OpenChamber que convierte un banco personal de skills en 
 
 La extensión escanea `.opencode/skills`, `.claude/skills`, `.agents/skills` y las rutas locales del array `skills` de la configuración:
 
-- **En banco y en el proyecto**: las marca como cubiertas por la versión del banco.
+- El escaneo usa el **servicio local** como apoyo para recorrer junctions/symlinks heredados (por ejemplo `.opencode/skills` apuntando al materializado anterior) que el API de archivos bloquea.
+- **En banco y en el proyecto**: las marca como cubiertas por la versión del banco y sincroniza su estado activo cuando OpenCode las expone por defecto (sin reglas explícitas).
 - **Solo en el proyecto (externas)**: aparecen como `Sin gestionar`. No se tocan hasta que el usuario pulsa **Permitir gestión**; el consentimiento se guarda por proyecto.
 - **Gestionadas**: entran en el conteo de tokens, se pueden activar/desactivar y se puede **Dejar de gestionar** (quita sus reglas de permiso, sin tocar archivos).
 

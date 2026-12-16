@@ -4087,6 +4087,24 @@ ${GUEST_UI_LOOK_CSS}`;
     }
     return value;
   }
+  function matchesSkillResource(pattern, id) {
+    if (pattern === id || pattern === "*") return true;
+    if (!pattern.includes("*")) return false;
+    const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
+    return new RegExp(`^${escaped}$`).test(id);
+  }
+  function skillEffect(config, id) {
+    const rules = Array.isArray(config?.permissions) ? config.permissions : [];
+    let effect = null;
+    for (const rule of rules) {
+      if (!rule || rule.action !== "skill" || typeof rule.resource !== "string") continue;
+      if (!matchesSkillResource(rule.resource, id)) continue;
+      if (rule.effect === "allow" || rule.effect === "ask" || rule.effect === "deny") {
+        effect = rule.effect;
+      }
+    }
+    return effect;
+  }
   function activeFromConfig(config) {
     const rules = Array.isArray(config?.permissions) ? config.permissions : [];
     const states = /* @__PURE__ */ new Map();
@@ -4096,6 +4114,7 @@ ${GUEST_UI_LOOK_CSS}`;
         if (rule.effect === "deny") states.clear();
         continue;
       }
+      if (rule.resource.includes("*")) continue;
       states.set(rule.resource, rule.effect === "allow");
     }
     return new Set([...states.entries()].filter(([, active2]) => active2).map(([id]) => id));
@@ -10817,7 +10836,23 @@ ${description}`),
     }
     return true;
   }
-  async function discoverProjectSkills(host2, { config, bankPath, bankSkillIds }) {
+  async function scanWithService(host2, directory) {
+    if (!directory) return null;
+    try {
+      const response = await host2.serviceRequest({
+        method: "POST",
+        path: "/project-skills",
+        body: JSON.stringify({ directory })
+      });
+      if (!response || response.status >= 400) return null;
+      const data = JSON.parse(response.body);
+      if (!data || data.ok === false || !Array.isArray(data.skills)) return null;
+      return { skills: data.skills, unreadable: Array.isArray(data.unreadable) ? data.unreadable : [] };
+    } catch {
+      return null;
+    }
+  }
+  async function discoverProjectSkills(host2, { config, bankPath, bankSkillIds, directory = null }) {
     const map2 = /* @__PURE__ */ new Map();
     const unreadable = [];
     const scanned = /* @__PURE__ */ new Set();
@@ -10838,6 +10873,21 @@ ${description}`),
       const ok = await scanSource(host2, sourcePath, normalized, map2);
       if (ok) scanned.add(sourcePath);
       else unreadable.push({ source: raw, reason: "sin acceso o ruta no encontrada" });
+    }
+    const viaService = await scanWithService(host2, directory);
+    if (viaService) {
+      for (const skill of viaService.skills) {
+        if (!skill || typeof skill.id !== "string") continue;
+        const existing = map2.get(skill.id);
+        if (!existing) {
+          map2.set(skill.id, skill);
+        } else if (skill.source && existing.source && skill.source.startsWith(".opencode")) {
+          map2.set(skill.id, skill);
+        }
+      }
+      for (const item of viaService.unreadable) {
+        if (!unreadable.some((u) => u.source === item.source)) unreadable.push(item);
+      }
     }
     const external = [];
     const matched = [];
@@ -11695,16 +11745,20 @@ ${description}`),
         const idEl = document.createElement("span");
         idEl.className = "skill-id";
         idEl.textContent = skill.id;
-        const badge = document.createElement("span");
-        badge.className = "badge ok";
-        badge.textContent = "Cubierta por el banco";
-        head.append(idEl, badge);
+        const coverageBadge = document.createElement("span");
+        coverageBadge.className = "badge ok";
+        coverageBadge.textContent = "En banco";
+        const stateBadge = document.createElement("span");
+        const isActive = state2.active.has(skill.id);
+        stateBadge.className = `badge ${isActive ? "ok" : ""}`;
+        stateBadge.textContent = isActive ? "Activa" : "Inactiva";
+        head.append(idEl, coverageBadge, stateBadge);
         const source = document.createElement("div");
         source.className = "proj-source";
         source.textContent = skill.path;
         const note = document.createElement("div");
         note.className = "proj-note";
-        note.textContent = "Existe en el proyecto y en el banco; las reglas de Skills Bank controlan el ID desde el banco.";
+        note.textContent = "Existe en el proyecto y en el banco; las reglas de Skills Bank controlan el ID desde el banco. Puedes activarla o desactivarla en Skills o en su detalle.";
         card.append(head, source, note);
         list.appendChild(card);
       }
@@ -12571,8 +12625,12 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
           state.discovered = await discoverProjectSkills(host, {
             config: projectConfig.config,
             bankPath: state.bankPath,
-            bankSkillIds: new Set(state.skills.map((s) => s.id))
+            bankSkillIds: new Set(state.skills.map((s) => s.id)),
+            directory: state.directory
           });
+          for (const skill of state.discovered.matched) {
+            if (skillEffect(projectConfig.config, skill.id) === null) state.active.add(skill.id);
+          }
         } catch {
           state.discovered = { external: [], matched: [], unreadable: [] };
         }
@@ -13165,6 +13223,14 @@ Resumen/descripcion: ${skill.description}`;
       renderAll(app);
     }
   });
+  setInterval(async () => {
+    if (document.hidden || els.usagePane.hidden || state.usageLoading || state.importing || state.loading) return;
+    const previousCount = state.usageEvents.length;
+    const previousLast = state.usageEvents.length ? state.usageEvents[state.usageEvents.length - 1].ts : "";
+    await loadUsageRaw();
+    const last = state.usageEvents.length ? state.usageEvents[state.usageEvents.length - 1].ts : "";
+    if (state.usageEvents.length !== previousCount || last !== previousLast) renderAll(app);
+  }, 15e3);
   updateLayout("page");
   renderAll(app);
 })();

@@ -26,6 +26,26 @@ export function parseConfigText(text) {
   return value;
 }
 
+function matchesSkillResource(pattern, id) {
+  if (pattern === id || pattern === "*") return true;
+  if (!pattern.includes("*")) return false;
+  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
+  return new RegExp(`^${escaped}$`).test(id);
+}
+
+export function skillEffect(config, id) {
+  const rules = Array.isArray(config?.permissions) ? config.permissions : [];
+  let effect = null;
+  for (const rule of rules) {
+    if (!rule || rule.action !== "skill" || typeof rule.resource !== "string") continue;
+    if (!matchesSkillResource(rule.resource, id)) continue;
+    if (rule.effect === "allow" || rule.effect === "ask" || rule.effect === "deny") {
+      effect = rule.effect;
+    }
+  }
+  return effect;
+}
+
 export function activeFromConfig(config) {
   const rules = Array.isArray(config?.permissions) ? config.permissions : [];
   const states = new Map();
@@ -35,6 +55,7 @@ export function activeFromConfig(config) {
       if (rule.effect === "deny") states.clear();
       continue;
     }
+    if (rule.resource.includes("*")) continue;
     states.set(rule.resource, rule.effect === "allow");
   }
   return new Set([...states.entries()].filter(([, active]) => active).map(([id]) => id));

@@ -138,16 +138,21 @@ export function renderProject(app) {
       const idEl = document.createElement("span");
       idEl.className = "skill-id";
       idEl.textContent = skill.id;
-      const badge = document.createElement("span");
-      badge.className = "badge ok";
-      badge.textContent = "Cubierta por el banco";
-      head.append(idEl, badge);
+      const coverageBadge = document.createElement("span");
+      coverageBadge.className = "badge ok";
+      coverageBadge.textContent = "En banco";
+      const stateBadge = document.createElement("span");
+      const isActive = state.active.has(skill.id);
+      stateBadge.className = `badge ${isActive ? "ok" : ""}`;
+      stateBadge.textContent = isActive ? "Activa" : "Inactiva";
+      head.append(idEl, coverageBadge, stateBadge);
       const source = document.createElement("div");
       source.className = "proj-source";
       source.textContent = skill.path;
       const note = document.createElement("div");
       note.className = "proj-note";
-      note.textContent = "Existe en el proyecto y en el banco; las reglas de Skills Bank controlan el ID desde el banco.";
+      note.textContent =
+        "Existe en el proyecto y en el banco; las reglas de Skills Bank controlan el ID desde el banco. Puedes activarla o desactivarla en Skills o en su detalle.";
       card.append(head, source, note);
       list.appendChild(card);
     }

@@ -52,7 +52,24 @@ async function scanSource(host, sourcePath, sourceLabel, map) {
   return true;
 }
 
-export async function discoverProjectSkills(host, { config, bankPath, bankSkillIds }) {
+async function scanWithService(host, directory) {
+  if (!directory) return null;
+  try {
+    const response = await host.serviceRequest({
+      method: "POST",
+      path: "/project-skills",
+      body: JSON.stringify({ directory }),
+    });
+    if (!response || response.status >= 400) return null;
+    const data = JSON.parse(response.body);
+    if (!data || data.ok === false || !Array.isArray(data.skills)) return null;
+    return { skills: data.skills, unreadable: Array.isArray(data.unreadable) ? data.unreadable : [] };
+  } catch {
+    return null;
+  }
+}
+
+export async function discoverProjectSkills(host, { config, bankPath, bankSkillIds, directory = null }) {
   const map = new Map();
   const unreadable = [];
   const scanned = new Set();
@@ -75,6 +92,23 @@ export async function discoverProjectSkills(host, { config, bankPath, bankSkillI
     const ok = await scanSource(host, sourcePath, normalized, map);
     if (ok) scanned.add(sourcePath);
     else unreadable.push({ source: raw, reason: "sin acceso o ruta no encontrada" });
+  }
+
+  // El servicio local puede leer junctions/symlinks y rutas que el API de archivos bloquea.
+  const viaService = await scanWithService(host, directory);
+  if (viaService) {
+    for (const skill of viaService.skills) {
+      if (!skill || typeof skill.id !== "string") continue;
+      const existing = map.get(skill.id);
+      if (!existing) {
+        map.set(skill.id, skill);
+      } else if (skill.source && existing.source && skill.source.startsWith(".opencode")) {
+        map.set(skill.id, skill);
+      }
+    }
+    for (const item of viaService.unreadable) {
+      if (!unreadable.some((u) => u.source === item.source)) unreadable.push(item);
+    }
   }
 
   const external = [];
