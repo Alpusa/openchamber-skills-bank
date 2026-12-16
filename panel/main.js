@@ -10740,28 +10740,42 @@ ${description}`),
   var els = {
     project: document.querySelector("#project"),
     helpBtn: document.querySelector("#helpBtn"),
+    helpClose: document.querySelector("#helpClose"),
     bankBtn: document.querySelector("#bankBtn"),
+    bankClose: document.querySelector("#bankClose"),
     refreshBtn: document.querySelector("#refreshBtn"),
     bankPanel: document.querySelector("#bankPanel"),
     bankPath: document.querySelector("#bankPath"),
+    bankError: document.querySelector("#bankError"),
     saveBank: document.querySelector("#saveBank"),
     reloadBank: document.querySelector("#reloadBank"),
     helpPanel: document.querySelector("#helpPanel"),
     configPathLabel: document.querySelector("#configPathLabel"),
     error: document.querySelector("#error"),
+    errorTitle: document.querySelector("#errorTitle"),
+    errorText: document.querySelector("#errorText"),
+    errorDetails: document.querySelector("#errorDetails"),
+    errorCode: document.querySelector("#errorCode"),
+    errorRetry: document.querySelector("#errorRetry"),
+    errorDismiss: document.querySelector("#errorDismiss"),
+    projectNotice: document.querySelector("#projectNotice"),
     compactSummary: document.querySelector("#compactSummary"),
     cActive: document.querySelector("#cActive"),
     cTotal: document.querySelector("#cTotal"),
     cTokens: document.querySelector("#cTokens"),
-    cBankTotal: document.querySelector("#cBankTotal"),
     cSavings: document.querySelector("#cSavings"),
+    cBudget: document.querySelector("#cBudget"),
     cMeter: document.querySelector("#cMeter"),
+    cMeterWrap: document.querySelector("#cMeterWrap"),
     kpis: document.querySelector("#kpis"),
     kpiActive: document.querySelector("#kpiActive"),
     kpiActiveSub: document.querySelector("#kpiActiveSub"),
     kpiTokensCard: document.querySelector("#kpiTokensCard"),
+    kpiBudgetBadge: document.querySelector("#kpiBudgetBadge"),
     kpiTokens: document.querySelector("#kpiTokens"),
     kpiTokensSub: document.querySelector("#kpiTokensSub"),
+    kpiMeter: document.querySelector("#kpiMeter"),
+    kpiMeterWrap: document.querySelector("#kpiMeterWrap"),
     kpiSavings: document.querySelector("#kpiSavings"),
     kpiSavingsSub: document.querySelector("#kpiSavingsSub"),
     kpiPackages: document.querySelector("#kpiPackages"),
@@ -10781,6 +10795,7 @@ ${description}`),
     categorySelect: document.querySelector("#categorySelect"),
     sortSelect: document.querySelector("#sortSelect"),
     resultCount: document.querySelector("#resultCount"),
+    bulkMenu: document.querySelector("#bulkMenu"),
     activateVisible: document.querySelector("#activateVisible"),
     deactivateVisible: document.querySelector("#deactivateVisible"),
     deactivateAll: document.querySelector("#deactivateAll"),
@@ -10795,7 +10810,15 @@ ${description}`),
     projectContent: document.querySelector("#projectContent"),
     usagePane: document.querySelector("#usagePane"),
     usageContent: document.querySelector("#usageContent"),
-    toast: document.querySelector("#toast")
+    confirmDialog: document.querySelector("#confirmDialog"),
+    confirmTitle: document.querySelector("#confirmTitle"),
+    confirmBody: document.querySelector("#confirmBody"),
+    confirmOk: document.querySelector("#confirmOk"),
+    confirmCancel: document.querySelector("#confirmCancel"),
+    toast: document.querySelector("#toast"),
+    toastMsg: document.querySelector("#toastMsg"),
+    toastAction: document.querySelector("#toastAction"),
+    toastClose: document.querySelector("#toastClose")
   };
   var state = {
     directory: null,
@@ -10803,10 +10826,14 @@ ${description}`),
     layout: "expanded",
     bankPath: DEFAULT_BANK,
     initialized: false,
+    loadedOnce: false,
     uiLoaded: false,
     loading: false,
     saving: false,
+    invoking: false,
     error: "",
+    errorTitle: "",
+    errorRetry: null,
     compactTab: "skills",
     expandedTab: "manage",
     query: "",
@@ -10834,15 +10861,15 @@ ${description}`),
     usageScope: "project",
     usageLoading: false,
     importing: false,
-    clearArmed: false,
     undo: null,
-    toastTimer: null
+    toastTimer: null,
+    toastActionHandler: null
   };
   var uiSaveTimer = null;
-  var clearTimer = null;
+  var pendingFocusKey = null;
   function formatTokens(n) {
     const value = Math.max(0, Number(n) || 0);
-    if (value >= 1e3) return `~${(value / 1e3).toFixed(1)}k`;
+    if (value >= 1e3) return `~${new Intl.NumberFormat("es", { maximumFractionDigits: 1 }).format(value / 1e3)}k`;
     return `~${value}`;
   }
   function formatLastUsed(ts) {
@@ -10862,14 +10889,49 @@ ${description}`),
   function errorText2(error) {
     return error instanceof HostRequestError ? `${error.code}: ${error.message}` : error?.message || String(error);
   }
-  function showToast(message, kind = "info") {
+  function setError(message, options = {}) {
+    state.error = message || "";
+    state.errorTitle = options.title || "";
+    state.errorRetry = typeof options.onRetry === "function" ? options.onRetry : null;
+  }
+  function hideToast() {
     if (state.toastTimer) clearTimeout(state.toastTimer);
-    els.toast.textContent = message;
-    els.toast.className = `toast${kind === "error" ? " error" : ""}`;
+    state.toastTimer = null;
+    state.toastActionHandler = null;
+    els.toast.hidden = true;
+    els.toastAction.hidden = true;
+  }
+  function showToast(message, kind = "info", options = {}) {
+    if (state.toastTimer) clearTimeout(state.toastTimer);
+    state.toastMsg.textContent = message;
+    els.toast.dataset.kind = kind;
+    els.toast.setAttribute("role", kind === "error" ? "alert" : "status");
+    state.toastActionHandler = typeof options.onAction === "function" ? options.onAction : null;
+    if (options.actionLabel && state.toastActionHandler) {
+      els.toastAction.textContent = options.actionLabel;
+      els.toastAction.hidden = false;
+    } else {
+      els.toastAction.hidden = true;
+    }
     els.toast.hidden = false;
-    state.toastTimer = setTimeout(() => {
-      els.toast.hidden = true;
-    }, 3800);
+    const duration = options.duration || (kind === "error" ? 8e3 : 5e3);
+    state.toastTimer = setTimeout(hideToast, duration);
+  }
+  function confirmAction({ title, body, confirmLabel = "Confirmar", danger = false }) {
+    return new Promise((resolve) => {
+      els.confirmTitle.textContent = title;
+      els.confirmBody.textContent = body;
+      els.confirmOk.textContent = confirmLabel;
+      els.confirmOk.className = `btn ${danger ? "danger-solid" : "primary"}`;
+      els.confirmDialog.returnValue = "cancel";
+      const onClose = () => {
+        els.confirmDialog.removeEventListener("close", onClose);
+        resolve(els.confirmDialog.returnValue === "confirm");
+      };
+      els.confirmDialog.addEventListener("close", onClose);
+      if (typeof els.confirmDialog.showModal === "function") els.confirmDialog.showModal();
+      else resolve(false);
+    });
   }
   function hashString(value) {
     let hash = 2166136261;
@@ -10970,6 +11032,23 @@ ${description}`),
   }
   function activeSkillList() {
     return state.skills.filter((skill) => state.active.has(skill.id));
+  }
+  function managedExternalSkills() {
+    return state.discovered.external.filter((skill) => state.managedExternal.has(skill.id));
+  }
+  function allProjectSkills() {
+    return [...state.skills, ...managedExternalSkills()];
+  }
+  function activeEntries() {
+    return allProjectSkills().filter((skill) => state.active.has(skill.id));
+  }
+  function activeTokensFor(entries) {
+    return entries.reduce((sum, skill) => sum + (Number(skill.descriptionTokens) || 0), 0);
+  }
+  function budgetInfo(tokens2) {
+    if (tokens2 > BUDGET_BAD) return { key: "bad", label: "Alto" };
+    if (tokens2 > BUDGET_WARN) return { key: "warn", label: "Cerca del l\xEDmite" };
+    return { key: "ok", label: "\xD3ptimo" };
   }
   function selectedSkill() {
     return state.skills.find((skill) => skill.id === state.selectedId) || null;
@@ -11086,9 +11165,13 @@ ${description}`),
       }
       if (state.selectedId) void loadPreview(state.selectedId);
     } catch (error) {
-      state.error = errorText2(error);
+      setError(errorText2(error), {
+        title: "No se pudo cargar el banco o la configuraci\xF3n",
+        onRetry: () => void loadAll()
+      });
     } finally {
       state.loading = false;
+      state.loadedOnce = true;
       renderAll();
     }
   }
@@ -11096,19 +11179,28 @@ ${description}`),
     if (state.saving) return;
     state.saving = true;
     state.error = "";
+    els.bankError.hidden = true;
     try {
-      const next = normalizeBankPath(els.bankPath.value);
+      let next;
+      try {
+        next = normalizeBankPath(els.bankPath.value);
+      } catch (error) {
+        els.bankError.hidden = false;
+        els.bankError.textContent = errorText2(error);
+        els.bankPath.focus();
+        return;
+      }
       const info = await host.stat(`${next}/skills`);
       if (info.kind !== "directory") throw new Error(`No existe la carpeta ${next}/skills`);
       await host.storage.set("bankPath", next);
       state.bankPath = next;
       showToast("Ruta del banco guardada.", "success");
-      els.bankPanel.hidden = true;
-      els.bankBtn.setAttribute("aria-expanded", "false");
+      closePanels();
       await loadAll();
     } catch (error) {
-      state.error = errorText2(error);
-      renderAll();
+      els.bankError.hidden = false;
+      els.bankError.textContent = errorText2(error);
+      els.bankPath.focus();
     } finally {
       state.saving = false;
       renderAll();
@@ -11116,16 +11208,19 @@ ${description}`),
   }
   async function persistActive(nextActive, options = {}) {
     if (!state.directory) {
-      state.error = "Abre un proyecto para activar skills.";
+      setError("Abre un proyecto para activar skills.", { title: "Sin proyecto abierto" });
       renderAll();
       return false;
     }
     if (state.saving) return false;
     state.saving = true;
     state.error = "";
+    state.errorTitle = "";
+    state.errorRetry = null;
     const previous = new Set(state.active);
     const previousManaged = new Set(state.managedExternal);
     const managed = options.managedOverride || state.managedExternal;
+    renderAll();
     try {
       const projectConfig = await readProjectConfig();
       const bankIds = state.skills.map((s) => s.id);
@@ -11147,10 +11242,15 @@ ${description}`),
         state.managedExternal = new Set(managed);
         await saveConsent(state.directory, state.managedExternal);
       }
-      if (options.clearUndo) state.undo = null;
-      else state.undo = previous;
-      const count = activeSkillList().length;
-      showToast(`Configuraci\xF3n aplicada: ${count} skill${count === 1 ? "" : "s"} activa${count === 1 ? "" : "s"}.`, "success");
+      state.undo = options.clearUndo ? null : { active: previous, managed: previousManaged, selectedId: state.selectedId };
+      const count = activeEntries().length;
+      if (!options.silent) {
+        showToast(`Configuraci\xF3n aplicada: ${count} skill${count === 1 ? "" : "s"} activa${count === 1 ? "" : "s"}.`, "success", {
+          actionLabel: state.undo ? "Deshacer" : void 0,
+          onAction: state.undo ? () => undoActive() : void 0,
+          duration: 7e3
+        });
+      }
       void appendExtensionEvent(host, {
         ts: (/* @__PURE__ */ new Date()).toISOString(),
         event: "active_changed",
@@ -11162,8 +11262,7 @@ ${description}`),
     } catch (error) {
       state.active = previous;
       state.managedExternal = previousManaged;
-      state.error = errorText2(error);
-      showToast(`No se pudo guardar la configuraci\xF3n: ${errorText2(error)}`, "error");
+      setError(errorText2(error), { title: "No se pudo guardar la configuraci\xF3n del proyecto. No se aplic\xF3 ning\xFAn cambio." });
       return false;
     } finally {
       state.saving = false;
@@ -11177,52 +11276,133 @@ ${description}`),
     await persistActive(next);
   }
   async function setVisibleActive(active2) {
+    const visible = filteredSkills();
     const next = new Set(state.active);
-    for (const skill of filteredSkills()) {
+    for (const skill of visible) {
       if (active2) next.add(skill.id);
       else next.delete(skill.id);
     }
-    await persistActive(next);
+    const changed = visible.some((skill) => state.active.has(skill.id) !== active2);
+    if (!changed) {
+      showToast(active2 ? "Todas las skills visibles ya est\xE1n activas." : "Todas las skills visibles ya est\xE1n inactivas.", "info");
+      return;
+    }
+    const ok = await persistActive(next, { silent: true });
+    if (ok) {
+      showToast(
+        `${active2 ? "Activadas" : "Desactivadas"} ${visible.length} skill${visible.length === 1 ? "" : "s"} visibles.`,
+        "success",
+        { actionLabel: "Deshacer", onAction: () => undoActive(), duration: 7e3 }
+      );
+    }
   }
   async function deactivateAll() {
-    await persistActive(/* @__PURE__ */ new Set());
+    const active2 = activeEntries();
+    if (!active2.length) return;
+    const okConfirm = await confirmAction({
+      title: "\xBFDesactivar todas las skills activas?",
+      body: `Se desactivar\xE1n ${active2.length} skill${active2.length === 1 ? "" : "s"} (incluidas las externas gestionadas).
+Coste actual: ${formatTokens(activeTokensFor(active2))} tok/sesi\xF3n.`,
+      confirmLabel: "Desactivar todas",
+      danger: true
+    });
+    if (!okConfirm) return;
+    const ok = await persistActive(/* @__PURE__ */ new Set(), { silent: true });
+    if (ok) {
+      showToast("Todas las skills quedaron inactivas.", "success", {
+        actionLabel: "Deshacer",
+        onAction: () => undoActive(),
+        duration: 7e3
+      });
+    }
   }
   async function undoActive() {
     if (!state.undo) return;
-    const target = new Set(state.undo);
-    await persistActive(target, { clearUndo: true });
+    const snapshot = state.undo;
+    const targetActive = new Set(snapshot.active);
+    const targetManaged = new Set(snapshot.managed);
+    const ok = await persistActive(targetActive, {
+      clearUndo: true,
+      managedOverride: targetManaged,
+      silent: true
+    });
+    if (ok) showToast("Cambios deshechos.", "success");
   }
   async function applyPackage(name, mode) {
     const pkg = state.packages[name];
     if (!pkg || !Array.isArray(pkg.skills)) return;
     const validIds = new Set(state.skills.map((s) => s.id));
     const ids = pkg.skills.filter((id) => typeof id === "string" && validIds.has(id));
+    if (!ids.length) return;
     const bankIds = new Set(state.skills.map((s) => s.id));
+    const currentBankActive = state.skills.filter((s) => state.active.has(s.id));
     let next;
     if (mode === "replace") {
+      const targetSet = new Set(ids);
+      const removed = currentBankActive.filter((s) => !targetSet.has(s.id));
+      const added = state.skills.filter((s) => targetSet.has(s.id) && !state.active.has(s.id));
+      if (!removed.length && !added.length) {
+        showToast(`El paquete \xAB${name}\xBB ya est\xE1 activo completo.`, "info");
+        return;
+      }
+      const externalActive = managedExternalSkills().filter((s) => state.active.has(s.id));
+      const before = activeTokensFor([...currentBankActive, ...externalActive]);
+      const after = activeTokensFor([...state.skills.filter((s) => targetSet.has(s.id)), ...externalActive]);
+      const delta = after - before;
+      const okConfirm = await confirmAction({
+        title: `\xBFReemplazar las skills activas del banco por \xAB${name}\xBB?`,
+        body: `Se desactivar\xE1n ${removed.length} skill${removed.length === 1 ? "" : "s"} del banco y se activar\xE1n ${added.length}.
+Coste estimado: ${formatTokens(after)} tok/sesi\xF3n (antes ${formatTokens(before)}; ${delta >= 0 ? "+" : "\u2212"}${formatTokens(Math.abs(delta))}).
+Las skills externas gestionadas no se modifican.`,
+        confirmLabel: "Reemplazar"
+      });
+      if (!okConfirm) return;
       next = new Set([...state.active].filter((id) => !bankIds.has(id)));
       for (const id of ids) next.add(id);
     } else {
       next = /* @__PURE__ */ new Set([...state.active, ...ids]);
     }
-    const ok = await persistActive(next);
-    if (ok) showToast(`Paquete "${name}" ${mode === "replace" ? "aplicado" : "sumado"}.`, "success");
+    const ok = await persistActive(next, { silent: true });
+    if (ok) {
+      showToast(`Paquete \xAB${name}\xBB ${mode === "replace" ? "aplicado" : "sumado"}.`, "success", {
+        actionLabel: "Deshacer",
+        onAction: () => undoActive(),
+        duration: 7e3
+      });
+    }
   }
   async function permitExternal(id) {
     const nextManaged = new Set(state.managedExternal);
     nextManaged.add(id);
-    const nextActive = new Set(state.active);
-    nextActive.add(id);
-    const ok = await persistActive(nextActive, { managedOverride: nextManaged });
-    if (ok) showToast(`Gesti\xF3n permitida para "${id}".`, "success");
+    const ok = await persistActive(new Set(state.active), { managedOverride: nextManaged, silent: true });
+    if (ok) {
+      showToast(`Gesti\xF3n permitida para \xAB${id}\xBB. Queda inactiva (0 tokens); act\xEDvala con el switch.`, "success", {
+        actionLabel: "Deshacer",
+        onAction: () => undoActive(),
+        duration: 7e3
+      });
+    }
   }
   async function revokeExternal(id) {
+    const okConfirm = await confirmAction({
+      title: `\xBFDejar de gestionar \xAB${id}\xBB?`,
+      body: "Se quitar\xE1n sus reglas allow/deny y dejar\xE1 de estar activa desde Skills Bank. La skill volver\xE1 a quedar disponible por defecto fuera del control del banco.\nNo se borra ning\xFAn archivo de la skill.",
+      confirmLabel: "Dejar de gestionar",
+      danger: true
+    });
+    if (!okConfirm) return;
     const nextManaged = new Set(state.managedExternal);
     nextManaged.delete(id);
     const nextActive = new Set(state.active);
     nextActive.delete(id);
-    const ok = await persistActive(nextActive, { managedOverride: nextManaged, removeRuleIds: [id] });
-    if (ok) showToast(`"${id}" ya no es gestionada por Skills Bank.`, "info");
+    const ok = await persistActive(nextActive, { managedOverride: nextManaged, removeRuleIds: [id], silent: true });
+    if (ok) {
+      showToast(`\xAB${id}\xBB ya no es gestionada por Skills Bank.`, "success", {
+        actionLabel: "Deshacer",
+        onAction: () => undoActive(),
+        duration: 7e3
+      });
+    }
   }
   async function toggleExternal(id, checked) {
     const next = new Set(state.active);
@@ -11263,20 +11443,28 @@ ${description}`),
   function selectSkill(id) {
     state.selectedId = id;
     state.detailOpen = true;
+    state.previewId = id;
+    state.previewContent = "";
+    state.previewLoading = true;
+    state.previewError = "";
+    if (state.layout === "compact") pendingFocusKey = "detail-close";
     saveUiState();
     renderAll();
-    state.previewId = null;
-    state.previewContent = "";
-    state.previewError = "";
     void loadPreview(id);
   }
   function closeDetail() {
     state.detailOpen = false;
-    renderVisibility();
-    renderDetail();
+    els.detailPane.classList.remove("open");
+    if (state.layout === "compact" && state.selectedId) pendingFocusKey = `row:${state.selectedId}`;
+    renderAll();
   }
   async function invokeSkill(skill) {
+    if (state.invoking) return;
+    state.invoking = true;
     state.error = "";
+    state.errorTitle = "";
+    state.errorRetry = null;
+    renderDetail();
     try {
       if (!state.directory) throw new Error("Abre un proyecto y una sesi\xF3n para invocar una skill.");
       const content = await loadSkillContent(host, state.bankPath, skill.id);
@@ -11305,11 +11493,11 @@ Resumen/descripcion: ${skill.description}`;
         await loadUsageRaw();
       } catch {
       }
-      showToast(`Invocaci\xF3n de "${skill.id}" colocada en el chat. Pulsa enviar para aplicarla.`, "success");
-      renderAll();
+      showToast(`Invocaci\xF3n de \xAB${skill.id}\xBB colocada en el chat. Pulsa enviar para aplicarla.`, "success");
     } catch (error) {
-      state.error = errorText2(error);
-      showToast(`No se pudo invocar: ${errorText2(error)}`, "error");
+      setError(errorText2(error), { title: "No se pudo invocar la skill" });
+    } finally {
+      state.invoking = false;
       renderAll();
     }
   }
@@ -11323,7 +11511,7 @@ Resumen/descripcion: ${skill.description}`;
   }
   function updateLayout(surface) {
     state.surface = surface || state.surface;
-    const compact = state.surface === "panel" || window.matchMedia("(max-width: 760px)").matches;
+    const compact = state.surface === "panel" || window.matchMedia("(max-width: 1024px)").matches;
     const next = compact ? "compact" : "expanded";
     const changed = state.layout !== next;
     state.layout = next;
@@ -11337,6 +11525,7 @@ Resumen/descripcion: ${skill.description}`;
     els.compactTabs.hidden = !compact;
     els.kpis.hidden = compact;
     els.expandedTabs.hidden = compact;
+    els.projectNotice.hidden = Boolean(state.directory);
     const showManage = compact ? state.compactTab === "skills" : state.expandedTab === "manage";
     els.managePane.hidden = !showManage;
     els.packagesPane.hidden = !(compact && state.compactTab === "packages");
@@ -11344,61 +11533,127 @@ Resumen/descripcion: ${skill.description}`;
     els.projectPane.hidden = !showProject;
     const showUsage = compact ? state.compactTab === "usage" : state.expandedTab === "usage";
     els.usagePane.hidden = !showUsage;
-    els.detailPane.classList.toggle("open", compact && showManage && state.detailOpen);
+    const detailOpen = compact && showManage && state.detailOpen;
+    els.detailPane.classList.toggle("open", detailOpen);
+    const content = els.managePane.querySelector(".content");
+    if (detailOpen) {
+      els.detailPane.setAttribute("role", "dialog");
+      els.detailPane.setAttribute("aria-modal", "true");
+      els.detailPane.setAttribute("aria-labelledby", "detailTitle");
+      content.inert = true;
+      els.sidebar.inert = true;
+    } else {
+      els.detailPane.removeAttribute("role");
+      els.detailPane.removeAttribute("aria-modal");
+      els.detailPane.removeAttribute("aria-labelledby");
+      content.inert = false;
+      els.sidebar.inert = false;
+    }
     for (const btn of els.compactTabs.querySelectorAll("[data-ctab]")) {
-      btn.classList.toggle("active", btn.dataset.ctab === state.compactTab);
+      const active2 = btn.dataset.ctab === state.compactTab;
+      btn.classList.toggle("active", active2);
+      if (active2) btn.setAttribute("aria-current", "page");
+      else btn.removeAttribute("aria-current");
     }
     for (const btn of els.expandedTabs.querySelectorAll("[data-etab]")) {
-      btn.classList.toggle("active", btn.dataset.etab === state.expandedTab);
+      const active2 = btn.dataset.etab === state.expandedTab;
+      btn.classList.toggle("active", active2);
+      if (active2) btn.setAttribute("aria-current", "page");
+      else btn.removeAttribute("aria-current");
     }
   }
   function renderError() {
     if (state.error) {
       els.error.hidden = false;
-      els.error.textContent = state.error;
+      els.errorTitle.textContent = state.errorTitle || "No se pudo completar la acci\xF3n";
+      const match = /^([A-Z_]+):\s*(.*)$/.exec(state.error);
+      if (match) {
+        els.errorText.textContent = match[2];
+        els.errorDetails.hidden = false;
+        els.errorCode.textContent = match[1];
+      } else {
+        els.errorText.textContent = state.error;
+        els.errorDetails.hidden = true;
+        els.errorCode.textContent = "";
+      }
+      els.errorRetry.hidden = !state.errorRetry;
+      els.errorRetry.onclick = state.errorRetry || null;
     } else {
       els.error.hidden = true;
-      els.error.textContent = "";
+      els.errorRetry.hidden = true;
+      els.errorRetry.onclick = null;
     }
   }
   function renderKpis() {
-    const total = state.skills.length;
-    const activeSkills = activeSkillList();
+    const loadingInitial = state.loading && !state.loadedOnce;
+    const all = allProjectSkills();
+    const total = all.length;
+    const activeSkills = activeEntries();
     const activeCount = activeSkills.length;
-    const activeTokens = activeSkills.reduce((sum, s) => sum + s.descriptionTokens, 0);
-    const totalTokens = state.skills.reduce((sum, s) => sum + s.descriptionTokens, 0);
+    const activeTokens = activeTokensFor(activeSkills);
+    const totalTokens = activeTokensFor(all);
     const savings = Math.max(0, totalTokens - activeTokens);
     const hiddenCount = Math.max(0, total - activeCount);
-    els.kpiActive.textContent = `${activeCount}/${total}`;
-    els.kpiActiveSub.textContent = state.directory ? "en este proyecto" : "sin proyecto abierto";
+    const budget = budgetInfo(activeTokens);
+    if (loadingInitial) {
+      els.kpiActive.textContent = "\u2014";
+      els.kpiActiveSub.textContent = "Cargando banco\u2026";
+      els.kpiTokens.textContent = "\u2014";
+      els.kpiTokensSub.textContent = "Cargando banco\u2026";
+      els.kpiSavings.textContent = "\u2014";
+      els.kpiSavingsSub.textContent = "";
+      els.kpiPackages.textContent = "\u2014";
+      els.kpiPackagesSub.textContent = "Cargando banco\u2026";
+      els.cActive.textContent = "\u2014";
+      els.cTotal.textContent = "\u2014";
+      els.cTokens.textContent = "Cargando banco\u2026";
+      els.cSavings.textContent = "\u2014";
+      els.cBudget.textContent = "Cargando\u2026";
+      els.cBudget.className = "status-pill neutral";
+      els.cMeter.style.width = "0%";
+      els.kpiBudgetBadge.textContent = "Cargando\u2026";
+      els.kpiBudgetBadge.className = "status-pill neutral";
+      els.kpiMeter.style.width = "0%";
+      return;
+    }
+    els.kpiActive.textContent = `${activeCount} de ${total}`;
+    const externalActive = managedExternalSkills().filter((s) => state.active.has(s.id)).length;
+    els.kpiActiveSub.textContent = state.directory ? externalActive ? `en este proyecto \xB7 ${externalActive} externa${externalActive === 1 ? "" : "s"} gestionada${externalActive === 1 ? "" : "s"}` : "en este proyecto" : "sin proyecto abierto";
     els.kpiTokens.textContent = formatTokens(activeTokens);
-    els.kpiTokensSub.textContent = `banco completo ${formatTokens(totalTokens)}`;
+    els.kpiTokensSub.textContent = `Objetivo: \u22641.000 tok/sesi\xF3n (m\xE1x. 2.000)`;
     els.kpiTokensCard.classList.remove("budget-ok", "budget-warn", "budget-bad");
-    let budgetClass = "budget-ok";
-    if (activeTokens > BUDGET_BAD) budgetClass = "budget-bad";
-    else if (activeTokens > BUDGET_WARN) budgetClass = "budget-warn";
-    els.kpiTokensCard.classList.add(budgetClass);
+    els.kpiTokensCard.classList.add(`budget-${budget.key}`);
+    els.kpiBudgetBadge.textContent = budget.label;
+    els.kpiBudgetBadge.className = `status-pill ${budget.key}`;
+    const pct = Math.min(100, Math.round(activeTokens / BUDGET_BAD * 100));
+    els.kpiMeter.style.width = `${pct}%`;
+    els.kpiMeterWrap.className = `meter ${budget.key === "ok" ? "" : budget.key}`;
+    els.kpiMeterWrap.setAttribute("aria-valuenow", String(activeTokens));
+    els.kpiMeterWrap.setAttribute("aria-valuetext", `${formatTokens(activeTokens)} de ${BUDGET_BAD} tok/sesi\xF3n (${budget.label})`);
     els.kpiSavings.textContent = formatTokens(savings);
-    els.kpiSavingsSub.textContent = `${hiddenCount} skill${hiddenCount === 1 ? "" : "s"} oculta${hiddenCount === 1 ? "" : "s"} (0 tokens)`;
+    els.kpiSavingsSub.textContent = `frente a ${formatTokens(totalTokens)} del banco \xB7 ${hiddenCount} inactiva${hiddenCount === 1 ? "" : "s"}`;
     const packageNames = Object.keys(state.packages);
     const inUse = packageNames.filter((name) => packageCoverage(name).active > 0).length;
     els.kpiPackages.textContent = String(packageNames.length);
-    els.kpiPackagesSub.textContent = `${inUse} con skills activas`;
+    els.kpiPackagesSub.textContent = `${inUse} de ${packageNames.length} con skills activas`;
     els.cActive.textContent = String(activeCount);
     els.cTotal.textContent = String(total);
     els.cTokens.textContent = `${formatTokens(activeTokens)} tok/sesi\xF3n`;
-    els.cBankTotal.textContent = `Banco completo ${formatTokens(totalTokens)}`;
-    els.cSavings.textContent = `ahorro ${formatTokens(savings)}`;
-    const pct = Math.min(100, Math.round(activeTokens / BUDGET_BAD * 100));
+    els.cSavings.textContent = `ahorro estimado ${formatTokens(savings)} \xB7 frente a ${formatTokens(totalTokens)}`;
+    els.cBudget.textContent = budget.label;
+    els.cBudget.className = `status-pill ${budget.key}`;
     els.cMeter.style.width = `${pct}%`;
-    els.cMeter.className = activeTokens > BUDGET_BAD ? "bad" : activeTokens > BUDGET_WARN ? "warn" : "";
+    els.cMeter.className = budget.key === "ok" ? "" : budget.key;
+    els.cMeterWrap.className = `meter ${budget.key === "ok" ? "" : budget.key}`;
+    els.cMeterWrap.setAttribute("aria-valuenow", String(activeTokens));
+    els.cMeterWrap.setAttribute("aria-valuetext", `${formatTokens(activeTokens)} de ${BUDGET_BAD} tok/sesi\xF3n (${budget.label})`);
     els.ctabSkills.textContent = String(total);
     els.ctabPackages.textContent = String(packageNames.length);
     const externalCount = state.discovered.external.length;
-    els.ctabProject.textContent = externalCount ? ` \xB7 ${externalCount}` : "";
-    els.etabProject.textContent = externalCount ? ` \xB7 ${externalCount}` : "";
+    els.ctabProject.textContent = externalCount ? String(externalCount) : "";
+    els.etabProject.textContent = externalCount ? String(externalCount) : "";
     els.configPathLabel.textContent = state.configPath;
-    els.bankBtn.title = `Banco: ${state.bankPath}`;
+    els.bankBtn.title = `Ruta del banco: ${state.bankPath}`;
   }
   function renderStateFilters() {
     const total = state.skills.length;
@@ -11412,7 +11667,10 @@ Resumen/descripcion: ${skill.description}`;
     for (const option of options) {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = `chip-btn${state.stateFilter === option.id ? " active" : ""}`;
+      const active3 = state.stateFilter === option.id;
+      btn.className = "chip-btn";
+      btn.setAttribute("aria-pressed", String(active3));
+      btn.dataset.focusKey = `state:${option.id}`;
       btn.textContent = option.label;
       btn.addEventListener("click", () => {
         state.stateFilter = option.id;
@@ -11427,7 +11685,7 @@ Resumen/descripcion: ${skill.description}`;
     els.categorySelect.innerHTML = "";
     const all = document.createElement("option");
     all.value = "all";
-    all.textContent = `Todas las categor\xEDas (${state.skills.length})`;
+    all.textContent = "Todas las categor\xEDas";
     els.categorySelect.appendChild(all);
     for (const [cat, count] of list) {
       const opt = document.createElement("option");
@@ -11441,49 +11699,70 @@ Resumen/descripcion: ${skill.description}`;
   function buildPackageCard(name) {
     const pkg = state.packages[name];
     const coverage = packageCoverage(name);
-    const card = document.createElement("div");
-    card.className = "pkg-card";
-    card.title = pkg?.description || "";
+    const isComplete = coverage.total > 0 && coverage.active === coverage.total;
+    const isEmpty2 = coverage.total === 0;
+    const card = document.createElement("article");
+    card.className = `pkg-card${isComplete ? " is-complete" : coverage.active > 0 ? " is-partial" : ""}${isEmpty2 ? " is-empty" : ""}`;
+    card.dataset.package = name;
+    if (state.saving) card.setAttribute("aria-busy", "true");
     const top = document.createElement("div");
     top.className = "pkg-top";
-    const pkgName = document.createElement("span");
+    const pkgName = document.createElement("h3");
     pkgName.className = "pkg-name";
     pkgName.textContent = name;
+    pkgName.title = name;
+    const right = document.createElement("div");
+    right.className = "skill-top";
+    if (isComplete) {
+      const done = document.createElement("span");
+      done.className = "status-pill ok";
+      done.textContent = "Aplicado";
+      right.appendChild(done);
+    } else if (isEmpty2) {
+      const empty = document.createElement("span");
+      empty.className = "status-pill warn";
+      empty.textContent = "Sin skills v\xE1lidas";
+      right.appendChild(empty);
+    }
     const pkgCount = document.createElement("span");
     pkgCount.className = "pkg-count";
-    pkgCount.textContent = `${coverage.active}/${coverage.total} activas`;
-    top.append(pkgName, pkgCount);
-    if (pkg?.description) {
-      const desc = document.createElement("div");
-      desc.className = "pkg-desc";
-      desc.textContent = pkg.description;
-      card.append(top, desc);
-    } else {
-      card.appendChild(top);
-    }
+    pkgCount.textContent = `${coverage.active}/${coverage.total}`;
+    right.appendChild(pkgCount);
+    top.append(pkgName, right);
+    const desc = document.createElement("p");
+    desc.className = "pkg-desc";
+    desc.textContent = isEmpty2 ? "Este paquete no contiene IDs presentes en el banco." : pkg?.description || "Sin descripci\xF3n.";
+    card.append(top, desc);
     const bar = document.createElement("div");
     bar.className = "pkg-bar";
+    bar.setAttribute("role", "progressbar");
+    bar.setAttribute("aria-label", `Cobertura de ${name}`);
+    bar.setAttribute("aria-valuemin", "0");
+    bar.setAttribute("aria-valuemax", String(coverage.total));
+    bar.setAttribute("aria-valuenow", String(coverage.active));
     const fill = document.createElement("i");
     fill.style.width = `${coverage.total ? Math.round(coverage.active / coverage.total * 100) : 0}%`;
     bar.appendChild(fill);
     card.appendChild(bar);
     const actions = document.createElement("div");
     actions.className = "pkg-actions";
-    const applyBtn = document.createElement("button");
-    applyBtn.type = "button";
-    applyBtn.className = "btn primary";
-    applyBtn.textContent = "Aplicar";
-    applyBtn.title = "Reemplaza las skills del banco activas por las de este paquete";
-    applyBtn.disabled = state.saving || !state.directory || coverage.total === 0;
-    applyBtn.addEventListener("click", () => applyPackage(name, "replace"));
+    const replaceBtn = document.createElement("button");
+    replaceBtn.type = "button";
+    replaceBtn.className = "btn primary";
+    replaceBtn.textContent = "Reemplazar";
+    replaceBtn.title = isComplete ? "Este paquete ya est\xE1 activo completo" : isEmpty2 ? "Sin skills v\xE1lidas" : "Reemplaza las skills del banco activas por las de este paquete";
+    replaceBtn.dataset.focusKey = `pkg-replace:${name}`;
+    replaceBtn.disabled = state.saving || !state.directory || coverage.total === 0 || isComplete;
+    replaceBtn.addEventListener("click", () => applyPackage(name, "replace"));
     const addBtn = document.createElement("button");
     addBtn.type = "button";
     addBtn.className = "btn";
-    addBtn.textContent = "\uFF0B Sumar";
-    addBtn.title = "Suma las skills de este paquete a las activas";
-    addBtn.disabled = state.saving || !state.directory || coverage.total === 0;
+    addBtn.textContent = "A\xF1adir";
+    addBtn.title = isComplete ? "Este paquete ya est\xE1 activo completo" : "Suma las skills de este paquete a las activas";
+    addBtn.dataset.focusKey = `pkg-add:${name}`;
+    addBtn.disabled = state.saving || !state.directory || coverage.total === 0 || isComplete;
     addBtn.addEventListener("click", () => applyPackage(name, "add"));
-    actions.append(applyBtn, addBtn);
+    actions.append(replaceBtn, addBtn);
     card.appendChild(actions);
     return card;
   }
@@ -11508,20 +11787,51 @@ Resumen/descripcion: ${skill.description}`;
   function renderList() {
     const filtered = filteredSkills();
     const total = state.skills.length;
-    els.resultCount.textContent = filtered.length === total ? `${total} skills` : `${filtered.length} de ${total}`;
-    const prevScroll = els.list.scrollTop;
+    els.resultCount.textContent = filtered.length === total ? `${total} skills` : `${filtered.length} de ${total} skills`;
     els.list.innerHTML = "";
     if (state.loading) {
-      const empty = document.createElement("div");
-      empty.className = "list-empty";
-      empty.textContent = "Cargando banco de skills...";
-      els.list.appendChild(empty);
+      els.list.setAttribute("aria-busy", "true");
+      for (let i = 0; i < 5; i++) {
+        const sk = document.createElement("div");
+        sk.className = "skeleton skeleton-row";
+        els.list.appendChild(sk);
+      }
       return;
     }
+    els.list.removeAttribute("aria-busy");
     if (!filtered.length) {
       const empty = document.createElement("div");
       empty.className = "list-empty";
-      empty.textContent = total ? "Sin resultados para los filtros actuales." : "No se encontraron skills en el banco.";
+      const strong = document.createElement("strong");
+      const text = document.createElement("span");
+      if (total) {
+        strong.textContent = "Sin resultados";
+        const q = state.query.trim() ? ` para \xAB${state.query.trim()}\xBB` : "";
+        text.textContent = `Ninguna skill coincide${q} con los filtros actuales.`;
+        const clear = document.createElement("button");
+        clear.type = "button";
+        clear.className = "btn small";
+        clear.textContent = "Limpiar b\xFAsqueda y filtros";
+        clear.addEventListener("click", () => {
+          state.query = "";
+          state.stateFilter = "all";
+          state.categoryFilter = "all";
+          els.search.value = "";
+          saveUiState();
+          renderAll();
+          els.search.focus();
+        });
+        empty.append(strong, text, clear);
+      } else {
+        strong.textContent = "Este banco a\xFAn no tiene skills";
+        text.textContent = "Revisa que la ruta contenga skills/, packages.json y catalog.json.";
+        const review = document.createElement("button");
+        review.type = "button";
+        review.className = "btn small";
+        review.textContent = "Revisar ruta del banco";
+        review.addEventListener("click", () => openPanel("bank"));
+        empty.append(strong, text, review);
+      }
       els.list.appendChild(empty);
       return;
     }
@@ -11530,40 +11840,16 @@ Resumen/descripcion: ${skill.description}`;
       const active2 = state.active.has(skill.id);
       const selected = state.selectedId === skill.id;
       const row = document.createElement("div");
-      row.className = `skill-row${active2 ? "" : " inactive"}${selected ? " selected" : ""}`;
-      row.setAttribute("role", "option");
-      row.setAttribute("aria-selected", String(selected));
-      row.tabIndex = 0;
+      row.className = `skill-row${active2 ? " is-active" : " is-inactive"}${selected ? " is-selected" : ""}`;
+      row.setAttribute("role", "listitem");
       row.dataset.skillId = skill.id;
-      row.addEventListener("click", (event) => {
-        if (event.target.closest(".switch-wrap")) return;
-        selectSkill(skill.id);
-      });
-      row.addEventListener("keydown", (event) => {
-        if (event.key === "Enter" || event.key === " ") {
-          if (event.target.closest(".switch-wrap")) return;
-          event.preventDefault();
-          selectSkill(skill.id);
-        }
-      });
-      const switchWrap = document.createElement("div");
-      switchWrap.className = "switch-wrap";
-      const switchBtn = document.createElement("button");
-      switchBtn.type = "button";
-      switchBtn.className = `switch${active2 ? " on" : ""}`;
-      switchBtn.setAttribute("role", "switch");
-      switchBtn.setAttribute("aria-checked", String(active2));
-      switchBtn.setAttribute("aria-label", `${active2 ? "Desactivar" : "Activar"} ${skill.id}`);
-      switchBtn.title = active2 ? "Activa: visible para el modelo" : "Inactiva: oculta al modelo (0 tokens)";
-      switchBtn.disabled = state.saving || !state.directory;
-      switchBtn.addEventListener("click", (event) => {
-        event.stopPropagation();
-        toggleSkill(skill.id, !active2);
-      });
-      switchWrap.appendChild(switchBtn);
-      const main = document.createElement("div");
+      const main = document.createElement("button");
+      main.type = "button";
       main.className = "skill-main";
-      const top = document.createElement("div");
+      main.dataset.focusKey = `row:${skill.id}`;
+      if (selected) main.setAttribute("aria-current", "true");
+      main.addEventListener("click", () => selectSkill(skill.id));
+      const top = document.createElement("span");
       top.className = "skill-top";
       const idEl = document.createElement("span");
       idEl.className = "skill-id";
@@ -11572,29 +11858,41 @@ Resumen/descripcion: ${skill.description}`;
       catBadge.className = "badge cat";
       catBadge.textContent = skill.category || "otros";
       const tokenBadge = document.createElement("span");
-      tokenBadge.className = "badge";
-      tokenBadge.textContent = `${formatTokens(skill.descriptionTokens)} tok/sesi\xF3n`;
-      tokenBadge.title = "Costo estimado de nombre + descripci\xF3n por sesi\xF3n";
+      tokenBadge.className = "badge tok";
+      tokenBadge.textContent = formatTokens(skill.descriptionTokens);
+      tokenBadge.title = "Tokens estimados de nombre + descripci\xF3n por sesi\xF3n";
       top.append(idEl, catBadge, tokenBadge);
       if (skill.broken) {
         const warn2 = document.createElement("span");
         warn2.className = "badge warn";
-        warn2.textContent = skill.missingDescription ? "sin descripci\xF3n" : "descripci\xF3n >1024";
+        warn2.textContent = skill.missingDescription ? "sin descripci\xF3n" : ">1024";
         warn2.title = "Revisa el frontmatter de esta skill";
         top.appendChild(warn2);
       }
-      const desc = document.createElement("div");
+      const desc = document.createElement("span");
       desc.className = "skill-desc";
       desc.textContent = skill.description || "(sin descripci\xF3n)";
       main.append(top, desc);
+      const side = document.createElement("div");
+      side.className = "skill-side";
+      const switchBtn = document.createElement("button");
+      switchBtn.type = "button";
+      switchBtn.className = `switch${active2 ? " on" : ""}`;
+      switchBtn.setAttribute("role", "switch");
+      switchBtn.setAttribute("aria-checked", String(active2));
+      switchBtn.setAttribute("aria-label", `${active2 ? "Desactivar" : "Activar"} ${skill.id}`);
+      switchBtn.title = active2 ? "Activa: visible para el modelo" : "Inactiva: oculta al modelo (0 tokens)";
+      switchBtn.dataset.focusKey = `switch:${skill.id}`;
+      switchBtn.disabled = state.saving || !state.directory;
+      switchBtn.addEventListener("click", () => toggleSkill(skill.id, !active2));
       const tag = document.createElement("span");
       tag.className = `state-tag${active2 ? " on" : ""}`;
       tag.textContent = active2 ? "Activa" : "Inactiva";
-      row.append(switchWrap, main, tag);
+      side.append(switchBtn, tag);
+      row.append(main, side);
       frag.appendChild(row);
     }
     els.list.appendChild(frag);
-    els.list.scrollTop = prevScroll;
   }
   function skillUsageAllTime(id) {
     let count = 0;
@@ -11619,27 +11917,48 @@ Resumen/descripcion: ${skill.description}`;
       return;
     }
     const active2 = state.active.has(skill.id);
-    const title = document.createElement("div");
+    const hero = document.createElement("header");
+    hero.className = "detail-hero";
+    const title = document.createElement("h2");
+    title.id = "detailTitle";
     title.className = "detail-title";
     title.textContent = skill.id;
-    const desc = document.createElement("div");
+    const stateRow = document.createElement("div");
+    stateRow.className = "detail-state";
+    const statePill = document.createElement("span");
+    statePill.className = `status-pill ${active2 ? "ok" : "neutral"}`;
+    statePill.textContent = active2 ? "Activa" : "Inactiva";
+    const cost = document.createElement("span");
+    cost.className = "detail-cost";
+    cost.textContent = `${formatTokens(skill.descriptionTokens)}/sesi\xF3n \xB7 cuerpo ${formatTokens(skill.bodyTokens)}`;
+    cost.title = "Coste estimado de nombre + descripci\xF3n por sesi\xF3n y del cuerpo al invocarla";
+    const sw = document.createElement("button");
+    sw.type = "button";
+    sw.id = "detailSwitch";
+    sw.className = `switch${active2 ? " on" : ""}`;
+    sw.setAttribute("role", "switch");
+    sw.setAttribute("aria-checked", String(active2));
+    sw.setAttribute("aria-label", `${active2 ? "Desactivar" : "Activar"} ${skill.id}`);
+    sw.dataset.focusKey = "detail-switch";
+    sw.disabled = state.saving || !state.directory;
+    sw.addEventListener("click", () => toggleSkill(skill.id, !active2));
+    stateRow.append(statePill, cost, sw);
+    hero.append(title, stateRow);
+    els.detailBody.appendChild(hero);
+    const desc = document.createElement("p");
     desc.className = "detail-desc";
     desc.textContent = skill.description || "(sin descripci\xF3n)";
+    els.detailBody.appendChild(desc);
     if (skill.broken) {
       const warn2 = document.createElement("div");
-      warn2.className = "error-banner";
-      warn2.style.fontSize = "11.5px";
+      warn2.className = "banner error";
       warn2.textContent = skill.missingDescription ? "Esta skill no tiene descripci\xF3n en el frontmatter; no se anunciar\xE1 correctamente al modelo." : "La descripci\xF3n supera 1024 caracteres; OpenCode podr\xEDa omitirla o fallar al cargarla.";
-      els.detailBody.append(title, warn2, desc);
-    } else {
-      els.detailBody.append(title, desc);
+      els.detailBody.appendChild(warn2);
     }
     const usage = skillUsageAllTime(skill.id);
     const dl = document.createElement("dl");
     dl.className = "meta-grid";
     const rows = [
-      ["Estado", active2 ? "Activa (visible al modelo)" : "Inactiva (oculta, 0 tokens)"],
-      ["Tokens", `${formatTokens(skill.descriptionTokens)} por sesi\xF3n \xB7 cuerpo ${formatTokens(skill.bodyTokens)}`],
       ["Uso", usage.count ? `${usage.count} invocaci\xF3n${usage.count === 1 ? "" : "es"} \xB7 ${formatLastUsed(usage.last)}` : "Sin registros de uso"],
       ["Categor\xEDa", skill.category || "otros"],
       ["Licencia", skill.license || "\u2014"],
@@ -11651,6 +11970,7 @@ Resumen/descripcion: ${skill.description}`;
       const dt = document.createElement("dt");
       dt.textContent = label;
       const dd = document.createElement("dd");
+      if (label === "Ruta") dd.className = "mono";
       dd.textContent = value;
       dl.append(dt, dd);
     }
@@ -11660,8 +11980,8 @@ Resumen/descripcion: ${skill.description}`;
     const invokeBtn = document.createElement("button");
     invokeBtn.type = "button";
     invokeBtn.className = "btn primary";
-    invokeBtn.textContent = "Invocar bajo demanda";
-    invokeBtn.disabled = !state.directory;
+    invokeBtn.textContent = state.invoking ? "Invocando\u2026" : "Invocar en el chat";
+    invokeBtn.disabled = !state.directory || state.invoking;
     invokeBtn.title = "Coloca las instrucciones de esta skill en el cuadro de chat sin enviarlas";
     invokeBtn.addEventListener("click", () => invokeSkill(skill));
     const copyBtn = document.createElement("button");
@@ -11671,30 +11991,34 @@ Resumen/descripcion: ${skill.description}`;
     copyBtn.addEventListener("click", () => copyId(skill));
     actions.append(invokeBtn, copyBtn);
     els.detailBody.appendChild(actions);
-    const hint = document.createElement("div");
+    const hint = document.createElement("p");
     hint.className = "detail-hint";
-    hint.textContent = active2 ? "Activa: OpenCode la anuncia al modelo y puede cargarla autom\xE1ticamente. Invocar la carga manualmente en el chat." : "Inactiva: no se anuncia al modelo (0 tokens). Invocar coloca sus instrucciones en el cuadro de chat sin enviarlas.";
+    hint.textContent = active2 ? "Activa: el modelo puede cargarla sola (~" + Math.max(0, skill.descriptionTokens) + " tok/sesi\xF3n). \xABInvocar\xBB la carga manualmente en el chat." : "Inactiva: 0 tokens y oculta al modelo. \xABInvocar\xBB coloca sus instrucciones en el cuadro de chat sin enviarlas.";
     els.detailBody.appendChild(hint);
-    const previewLabel = document.createElement("div");
-    previewLabel.className = "section-label";
-    previewLabel.textContent = "Vista previa \xB7 SKILL.md";
-    els.detailBody.appendChild(previewLabel);
+    const previewBlock = document.createElement("details");
+    previewBlock.className = "preview-block";
+    previewBlock.open = true;
+    const summary = document.createElement("summary");
+    summary.className = "section-label";
+    summary.textContent = "Vista previa \xB7 SKILL.md";
+    previewBlock.appendChild(summary);
     if (state.previewLoading && state.previewId === skill.id) {
       const loading = document.createElement("div");
       loading.className = "hint";
       loading.textContent = "Cargando SKILL.md...";
-      els.detailBody.appendChild(loading);
+      previewBlock.appendChild(loading);
     } else if (state.previewError && state.previewId === skill.id) {
       const err = document.createElement("div");
-      err.className = "error-banner";
+      err.className = "banner error";
       err.textContent = state.previewError;
-      els.detailBody.appendChild(err);
-    } else {
+      previewBlock.appendChild(err);
+    } else if (state.previewId === skill.id) {
       const pre = document.createElement("pre");
       pre.className = "preview";
-      pre.textContent = state.previewId === skill.id ? state.previewContent : "";
-      els.detailBody.appendChild(pre);
+      pre.textContent = state.previewContent;
+      previewBlock.appendChild(pre);
     }
+    els.detailBody.appendChild(previewBlock);
   }
   function renderProject() {
     els.projectContent.innerHTML = "";
@@ -11705,15 +12029,24 @@ Resumen/descripcion: ${skill.description}`;
       els.projectContent.appendChild(empty);
       return;
     }
+    if (state.loading && !state.loadedOnce) {
+      for (let i = 0; i < 2; i++) {
+        const sk = document.createElement("div");
+        sk.className = "skeleton";
+        sk.style.height = "72px";
+        els.projectContent.appendChild(sk);
+      }
+      return;
+    }
     const { external, matched, unreadable } = state.discovered;
     const unmanaged = external.filter((s) => !state.managedExternal.has(s.id));
     if (external.length) {
       const banner = document.createElement("div");
-      banner.className = "proj-banner";
+      banner.className = `proj-banner${unmanaged.length ? "" : " success"}`;
       const b = document.createElement("b");
       b.textContent = unmanaged.length ? `${unmanaged.length} skill${unmanaged.length === 1 ? "" : "s"} del proyecto fuera de tu banco` : "Todas las skills externas detectadas est\xE1n autorizadas";
       const span = document.createElement("span");
-      span.textContent = "Puedes autorizar a Skills Bank para gestionar su visibilidad y consumo. Gestionar solo a\xF1ade/quita reglas de permiso; no modifica archivos de las skills.";
+      span.textContent = unmanaged.length ? "Puedes autorizar a Skills Bank para gestionar su visibilidad y consumo. Al permitirlo quedan inactivas (0 tokens) hasta que las actives con su switch. Gestionar solo a\xF1ade/quita reglas de permiso; no modifica archivos." : "Cada skill gestionada se controla con su switch; las no gestionadas no se tocan.";
       banner.append(b, span);
       els.projectContent.appendChild(banner);
     } else {
@@ -11767,24 +12100,28 @@ Resumen/descripcion: ${skill.description}`;
           sw.setAttribute("role", "switch");
           sw.setAttribute("aria-checked", String(active2));
           sw.setAttribute("aria-label", `${active2 ? "Desactivar" : "Activar"} ${skill.id}`);
+          sw.dataset.focusKey = `ext-switch:${skill.id}`;
           sw.disabled = state.saving;
           sw.addEventListener("click", () => toggleExternal(skill.id, !active2));
           const revoke = document.createElement("button");
           revoke.type = "button";
-          revoke.className = "btn small";
+          revoke.className = "btn small danger-ghost";
           revoke.textContent = "Dejar de gestionar";
           revoke.title = "Quita las reglas de permiso de esta skill y olvida el consentimiento";
+          revoke.dataset.focusKey = `ext-revoke:${skill.id}`;
           revoke.disabled = state.saving;
           revoke.addEventListener("click", () => revokeExternal(skill.id));
           row.append(tag, sw, revoke);
         } else {
           const note = document.createElement("span");
           note.className = "proj-note";
-          note.textContent = "No se modifica hasta que lo autorices.";
+          note.textContent = "No se toca hasta que lo permitas. Quedar\xE1 inactiva (0 tokens) al gestionarla.";
           const allow = document.createElement("button");
           allow.type = "button";
           allow.className = "btn small primary";
           allow.textContent = "Permitir gesti\xF3n";
+          allow.title = `Permite a Skills Bank gestionar ${skill.id}; no se activar\xE1 autom\xE1ticamente`;
+          allow.dataset.focusKey = `ext-allow:${skill.id}`;
           allow.disabled = state.saving;
           allow.addEventListener("click", () => permitExternal(skill.id));
           row.append(note, allow);
@@ -11850,7 +12187,7 @@ Resumen/descripcion: ${skill.description}`;
     els.usageContent.innerHTML = "";
     const compact = state.layout === "compact";
     const effectiveScope = state.directory ? state.usageScope : "all";
-    const skillsById = Object.fromEntries(state.skills.map((skill) => [skill.id, skill]));
+    const skillsById = Object.fromEntries(allProjectSkills().map((skill) => [skill.id, skill]));
     const agg = aggregateUsage(state.usageEvents, {
       skillsById,
       project: state.directory,
@@ -11858,11 +12195,14 @@ Resumen/descripcion: ${skill.description}`;
       rangeDays: state.usageRange,
       now: Date.now()
     });
+    const toolbar = document.createElement("div");
+    toolbar.className = "usage-toolbar";
     const controls = document.createElement("div");
     controls.className = "usage-controls";
     const period = document.createElement("select");
+    period.id = "usagePeriod";
     period.className = "text-input";
-    period.style.flex = "0 0 auto";
+    period.dataset.focusKey = "usage-period";
     period.setAttribute("aria-label", "Periodo de uso");
     for (const days of [7, 30, 90]) {
       const opt = document.createElement("option");
@@ -11877,8 +12217,9 @@ Resumen/descripcion: ${skill.description}`;
       renderAll();
     });
     const scope = document.createElement("select");
+    scope.id = "usageScope";
     scope.className = "text-input";
-    scope.style.flex = "0 0 auto";
+    scope.dataset.focusKey = "usage-scope";
     scope.setAttribute("aria-label", "Alcance de uso");
     const optProject = document.createElement("option");
     optProject.value = "project";
@@ -11895,117 +12236,206 @@ Resumen/descripcion: ${skill.description}`;
       saveUiState();
       renderAll();
     });
-    const refreshUsage = document.createElement("button");
-    refreshUsage.type = "button";
-    refreshUsage.className = "btn small";
-    refreshUsage.textContent = "Actualizar uso";
-    refreshUsage.addEventListener("click", async () => {
-      await loadUsageRaw();
-      renderAll();
-      showToast("Historial de uso recargado.", "info");
-    });
+    controls.append(period, scope);
+    const actions = document.createElement("div");
+    actions.className = "usage-actions";
+    const importBtn = document.createElement("button");
+    importBtn.type = "button";
+    importBtn.className = "btn small";
+    importBtn.dataset.focusKey = "usage-import";
+    importBtn.textContent = state.importing ? "Importando\u2026" : "Importar historial";
+    importBtn.title = "Lee la base local de OpenCode e importa las llamadas hist\xF3ricas a skills del banco";
+    importBtn.disabled = state.importing || state.loading || state.usageLoading;
+    importBtn.addEventListener("click", () => void importHistory());
     const clearBtn = document.createElement("button");
     clearBtn.type = "button";
-    clearBtn.className = "btn small danger";
-    clearBtn.textContent = state.clearArmed ? "\xBFConfirmar borrado?" : "Borrar historial";
+    clearBtn.className = "btn small danger-ghost";
+    clearBtn.dataset.focusKey = "usage-clear";
+    clearBtn.textContent = "Borrar historial";
+    clearBtn.disabled = state.usageLoading || state.importing;
     clearBtn.title = "Elimina el historial local de uso (no afecta a las skills)";
     clearBtn.addEventListener("click", async () => {
-      if (!state.clearArmed) {
-        state.clearArmed = true;
-        renderUsage();
-        if (clearTimer) clearTimeout(clearTimer);
-        clearTimer = setTimeout(() => {
-          state.clearArmed = false;
-          if (!els.usagePane.hidden) renderUsage();
-        }, 4e3);
-        return;
-      }
-      state.clearArmed = false;
+      const ok = await confirmAction({
+        title: "\xBFBorrar el historial de uso?",
+        body: "Se eliminar\xE1n los registros locales de uso de los \xFAltimos 90 d\xEDas.\nNo afecta a tus skills ni a su configuraci\xF3n.",
+        confirmLabel: "Borrar historial",
+        danger: true
+      });
+      if (!ok) return;
       try {
         await clearUsageEvents(host);
         await loadUsageRaw();
         showToast("Historial de uso borrado.", "info");
       } catch (error) {
-        showToast(`No se pudo borrar el historial: ${errorText2(error)}`, "error");
+        setError(errorText2(error), { title: "No se pudo borrar el historial de uso" });
       }
       renderAll();
     });
-    const importBtn = document.createElement("button");
-    importBtn.type = "button";
-    importBtn.className = "btn small";
-    importBtn.textContent = state.importing ? "Importando..." : "Importar historial";
-    importBtn.title = "Lee la base local de OpenCode e importa las llamadas hist\xF3ricas a skills del banco";
-    importBtn.disabled = state.importing || state.loading;
-    importBtn.addEventListener("click", () => void importHistory());
-    controls.append(period, scope, importBtn, refreshUsage, clearBtn);
-    els.usageContent.appendChild(controls);
+    actions.append(importBtn, clearBtn);
+    toolbar.append(controls, actions);
+    els.usageContent.appendChild(toolbar);
     if (state.usageErrors.length) {
       const warn2 = document.createElement("div");
-      warn2.className = "error-banner";
+      warn2.className = "banner error";
       warn2.textContent = `No se pudo leer parte del historial local: ${state.usageErrors.join(" \xB7 ")}`;
       els.usageContent.appendChild(warn2);
     }
-    const activeSkills = state.skills.filter((skill) => state.active.has(skill.id));
+    if (state.usageLoading) {
+      const cards2 = document.createElement("div");
+      cards2.className = "usage-cards";
+      for (let i = 0; i < 3; i++) {
+        const sk = document.createElement("div");
+        sk.className = "skeleton";
+        sk.style.height = "72px";
+        cards2.appendChild(sk);
+      }
+      els.usageContent.appendChild(cards2);
+      const box = document.createElement("div");
+      box.className = "skeleton";
+      box.style.height = "160px";
+      els.usageContent.appendChild(box);
+      return;
+    }
+    const activeSkills = activeEntries();
     const unusedActive = activeSkills.filter((skill) => !agg.bySkill.has(skill.id));
-    const unusedTokens = unusedActive.reduce((sum, skill) => sum + skill.descriptionTokens, 0);
+    const unusedTokens = activeTokensFor(unusedActive);
     const top = agg.topSkills[0];
     const cards = document.createElement("div");
     cards.className = "usage-cards";
     const makeCard = (label, value, sub) => {
       const card = document.createElement("div");
       card.className = "usage-card";
-      const span = document.createElement("span");
-      span.textContent = label;
+      const lbl = document.createElement("span");
+      lbl.className = "label";
+      lbl.textContent = label;
       const b = document.createElement("b");
       b.textContent = value;
       const small = document.createElement("small");
       small.textContent = sub;
-      card.append(span, b, small);
+      card.append(lbl, b, small);
       return card;
     };
     cards.append(
       makeCard("Invocaciones", String(agg.totalLoads), `${agg.autoCount} auto \xB7 ${agg.manualCount} manual`),
       makeCard("Skill m\xE1s usada", top ? top.id : "\u2014", top ? `${top.total} usos \xB7 ${formatTokens(top.estTokens)} tok est.` : "sin registros en el periodo"),
-      makeCard(
-        "Activas sin uso",
-        String(unusedActive.length),
-        unusedActive.length ? `ahorrar\xEDas ${formatTokens(unusedTokens)}/sesi\xF3n` : "sin skills activas sin uso"
-      )
+      makeCard("Activas sin uso", String(unusedActive.length), unusedActive.length ? `ahorrar\xEDas ${formatTokens(unusedTokens)}/sesi\xF3n` : "sin skills activas sin uso")
     );
     els.usageContent.appendChild(cards);
     if (!agg.totalLoads) {
+      const box = document.createElement("div");
+      box.className = "usage-box";
       const empty = document.createElement("div");
-      empty.className = "usage-box";
-      const msg = document.createElement("div");
-      msg.className = "insight";
-      msg.innerHTML = "<b>A\xFAn no hay invocaciones registradas en este periodo.</b><br>Las invocaciones manuales desde <b>Invocar</b> se registran siempre. Para registrar tambi\xE9n las cargas autom\xE1ticas que hace el modelo, instala la extensi\xF3n con permiso de <b>A\xF1adir un plugin a OpenCode</b> y vuelve a abrir OpenCode. Para importar el historial anterior pulsa <b>Importar historial</b>.";
-      empty.appendChild(msg);
-      els.usageContent.appendChild(empty);
+      empty.className = "empty-state";
+      const strong = document.createElement("strong");
+      strong.textContent = "A\xFAn no hay invocaciones en este periodo";
+      empty.appendChild(strong);
+      const steps = [
+        "Invoca una skill desde su detalle para registrarla siempre.",
+        "Instala el plugin (permiso \xABA\xF1adir un plugin a OpenCode\xBB) para registrar cargas autom\xE1ticas.",
+        "Importa el historial anterior si ya usabas skills."
+      ];
+      for (const text of steps) {
+        const p2 = document.createElement("span");
+        p2.textContent = text;
+        empty.appendChild(p2);
+      }
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn small primary";
+      btn.textContent = state.importing ? "Importando\u2026" : "Importar historial";
+      btn.disabled = state.importing;
+      btn.addEventListener("click", () => void importHistory());
+      empty.appendChild(btn);
+      box.appendChild(empty);
+      els.usageContent.appendChild(box);
     } else {
-      const insights = [];
-      if (unusedActive.length) {
-        insights.push(
-          `<b>${unusedActive.length} skill${unusedActive.length === 1 ? "" : "s"} activa${unusedActive.length === 1 ? "" : "s"} sin uso</b> en ${agg.rangeDays} d\xEDas: ${unusedActive.slice(0, 5).map((s) => s.id).join(", ")}${unusedActive.length > 5 ? "\u2026" : ""}. Podr\xEDas desactivarla${unusedActive.length === 1 ? "" : "s"} para ahorrar ~${unusedTokens} tokens/sesi\xF3n.`
-        );
-      }
+      const unusedBankIds = unusedActive.filter((s) => state.skills.some((bank) => bank.id === s.id)).map((s) => s.id);
       const manualInactive = agg.ranking.filter((r) => r.manual > 0 && !state.active.has(r.id));
-      if (manualInactive.length) {
-        insights.push(
-          `<b>Uso manual en skills inactivas:</b> ${manualInactive.slice(0, 5).map((r) => r.id).join(", ")}. Podr\xEDas activarlas si las usas con frecuencia.`
-        );
-      }
-      if (insights.length) {
+      if (unusedActive.length || manualInactive.length) {
         const box = document.createElement("div");
         box.className = "usage-box";
         const title = document.createElement("h3");
         title.textContent = "Sugerencias";
         box.appendChild(title);
-        for (const text of insights) {
-          const p = document.createElement("div");
-          p.className = "insight";
-          p.innerHTML = text;
-          box.appendChild(p);
+        const list = document.createElement("div");
+        list.className = "insight-list";
+        if (unusedActive.length) {
+          const item = document.createElement("div");
+          item.className = "insight-item";
+          const text = document.createElement("p");
+          text.className = "insight";
+          const b = document.createElement("b");
+          b.textContent = `${unusedActive.length} skill${unusedActive.length === 1 ? "" : "s"} activa${unusedActive.length === 1 ? "" : "s"} sin uso en ${agg.rangeDays} d\xEDas: `;
+          text.append(b, document.createTextNode(`${unusedActive.slice(0, 5).map((s) => s.id).join(", ")}${unusedActive.length > 5 ? "\u2026" : ""}. Podr\xEDas desactivarla${unusedActive.length === 1 ? "" : "s"} para ahorrar ~${unusedTokens} tokens/sesi\xF3n.`));
+          item.appendChild(text);
+          if (unusedBankIds.length && state.directory) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "btn small";
+            btn.textContent = "Desactivar sin uso";
+            btn.dataset.focusKey = "insight-deactivate-unused";
+            btn.disabled = state.saving;
+            btn.addEventListener("click", async () => {
+              const active2 = activeEntries();
+              const target = new Set(unusedBankIds);
+              const next = new Set([...state.active].filter((id) => !target.has(id)));
+              const removed = active2.filter((s) => target.has(s.id));
+              const ok = await confirmAction({
+                title: "\xBFDesactivar las skills activas sin uso?",
+                body: `Se desactivar\xE1n ${removed.length} skill${removed.length === 1 ? "" : "s"} del banco: ${removed.map((s) => s.id).join(", ")}.
+Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
+                confirmLabel: "Desactivar",
+                danger: true
+              });
+              if (!ok) return;
+              const saved = await persistActive(next, { silent: true });
+              if (saved) {
+                showToast(`Desactivadas ${removed.length} skill${removed.length === 1 ? "" : "s"} sin uso.`, "success", {
+                  actionLabel: "Deshacer",
+                  onAction: () => undoActive(),
+                  duration: 7e3
+                });
+              }
+            });
+            item.appendChild(btn);
+          }
+          list.appendChild(item);
         }
+        if (manualInactive.length) {
+          const item = document.createElement("div");
+          item.className = "insight-item";
+          const text = document.createElement("p");
+          text.className = "insight";
+          const b = document.createElement("b");
+          b.textContent = "Uso manual en skills inactivas: ";
+          text.append(b, document.createTextNode(`${manualInactive.slice(0, 5).map((r) => r.id).join(", ")}. Podr\xEDas activarlas si las usas con frecuencia.`));
+          item.appendChild(text);
+          if (state.directory) {
+            const ids = manualInactive.map((r) => r.id).filter((id) => state.skills.some((s) => s.id === id));
+            if (ids.length) {
+              const btn = document.createElement("button");
+              btn.type = "button";
+              btn.className = "btn small";
+              btn.textContent = "Activar estas";
+              btn.dataset.focusKey = "insight-activate-manual";
+              btn.disabled = state.saving;
+              btn.addEventListener("click", async () => {
+                const next = /* @__PURE__ */ new Set([...state.active, ...ids]);
+                const saved = await persistActive(next, { silent: true });
+                if (saved) {
+                  showToast(`Activadas ${ids.length} skill${ids.length === 1 ? "" : "s"} con uso manual.`, "success", {
+                    actionLabel: "Deshacer",
+                    onAction: () => undoActive(),
+                    duration: 7e3
+                  });
+                }
+              });
+              item.appendChild(btn);
+            }
+          }
+          list.appendChild(item);
+        }
+        box.appendChild(list);
         els.usageContent.appendChild(box);
       }
       const grid = document.createElement("div");
@@ -12016,9 +12446,13 @@ Resumen/descripcion: ${skill.description}`;
       rankTitle.textContent = "Ranking de uso";
       rankBox.appendChild(rankTitle);
       const maxCount = Math.max(1, ...agg.ranking.map((r) => r.total));
-      for (const item of agg.ranking.slice(0, compact ? 8 : 15)) {
+      const rankLimit = compact ? 8 : 15;
+      for (const [index, item] of agg.ranking.slice(0, rankLimit).entries()) {
         const row = document.createElement("div");
         row.className = "rank-row";
+        const pos = document.createElement("span");
+        pos.className = "rank-pos";
+        pos.textContent = `#${index + 1}`;
         const name = document.createElement("span");
         name.className = "rank-name";
         name.textContent = item.id;
@@ -12030,8 +12464,15 @@ Resumen/descripcion: ${skill.description}`;
         const fill = document.createElement("i");
         fill.style.width = `${Math.max(4, Math.round(item.total / maxCount * 100))}%`;
         bar.appendChild(fill);
-        row.append(name, meta, bar);
+        row.append(pos, name, meta, bar);
         rankBox.appendChild(row);
+      }
+      if (agg.ranking.length > rankLimit) {
+        const more = document.createElement("div");
+        more.className = "hint";
+        more.style.marginTop = "6px";
+        more.textContent = `Mostrando ${rankLimit} de ${agg.ranking.length} skills usadas.`;
+        rankBox.appendChild(more);
       }
       grid.appendChild(rankBox);
       const rightCol = document.createElement("div");
@@ -12044,12 +12485,23 @@ Resumen/descripcion: ${skill.description}`;
       const heatTitle = document.createElement("h3");
       heatTitle.textContent = "\xBFEn qu\xE9 momentos? (hora local)";
       heatBox.appendChild(heatTitle);
+      const dayLabels = ["Lun", "Mar", "Mi\xE9", "Jue", "Vie", "S\xE1b", "Dom"];
+      let maxHeat = 0;
+      let peakHeat = { day: 0, hour: 0, value: 0 };
+      for (let d = 0; d < 7; d++) {
+        for (let h = 0; h < 24; h++) {
+          const v2 = agg.heatmap[d][h];
+          if (v2 > maxHeat) maxHeat = v2;
+          if (v2 > peakHeat.value) peakHeat = { day: d, hour: h, value: v2 };
+        }
+      }
+      const heatSummary = peakHeat.value ? `Mayor actividad: ${dayLabels[peakHeat.day]} ${String(peakHeat.hour).padStart(2, "0")}:00 \xB7 ${peakHeat.value} uso${peakHeat.value === 1 ? "" : "s"}` : "Sin actividad en el periodo";
       const heatWrap = document.createElement("div");
       heatWrap.className = "heatmap-wrap";
       const heat = document.createElement("div");
       heat.className = "heatmap";
-      const dayLabels = ["Lun", "Mar", "Mi\xE9", "Jue", "Vie", "S\xE1b", "Dom"];
-      const maxHeat = Math.max(1, ...agg.heatmap.flat());
+      heat.setAttribute("role", "img");
+      heat.setAttribute("aria-label", `Mapa de calor de uso por d\xEDa y hora. ${heatSummary}`);
       for (let d = 0; d < 7; d++) {
         const label = document.createElement("span");
         label.className = "heat-label";
@@ -12060,7 +12512,7 @@ Resumen/descripcion: ${skill.description}`;
           const cell = document.createElement("span");
           cell.className = `heat-cell${value ? " has" : ""}`;
           if (value) {
-            const pct = Math.max(22, Math.round(value / maxHeat * 100));
+            const pct = Math.max(22, Math.round(value / Math.max(1, maxHeat) * 100));
             cell.style.background = `color-mix(in srgb, var(--accent) ${pct}%, transparent)`;
           }
           cell.title = `${dayLabels[d]} ${String(h).padStart(2, "0")}:00 \xB7 ${value} uso${value === 1 ? "" : "s"}`;
@@ -12079,55 +12531,132 @@ Resumen/descripcion: ${skill.description}`;
       }
       heatWrap.appendChild(hours);
       heatBox.appendChild(heatWrap);
+      const legend = document.createElement("div");
+      legend.className = "heat-legend";
+      legend.textContent = "Menos ";
+      for (const pct of [14, 40, 70, 100]) {
+        const sw = document.createElement("i");
+        sw.style.background = `color-mix(in srgb, var(--accent) ${pct}%, transparent)`;
+        legend.appendChild(sw);
+      }
+      legend.append(document.createTextNode(" M\xE1s"));
+      heatBox.appendChild(legend);
+      const heatFoot = document.createElement("div");
+      heatFoot.className = "hint";
+      heatFoot.style.marginTop = "4px";
+      heatFoot.textContent = heatSummary;
+      heatBox.appendChild(heatFoot);
       rightCol.appendChild(heatBox);
       const trendBox = document.createElement("div");
       trendBox.className = "usage-box";
       const trendTitle = document.createElement("h3");
-      trendTitle.textContent = `Tendencia \xB7 \xFAltimos ${agg.rangeDays} d\xEDas`;
+      trendTitle.textContent = agg.rangeDays > agg.trend.length ? `Tendencia \xB7 \xFAltimos ${agg.trend.length} d\xEDas (del periodo de ${agg.rangeDays})` : `Tendencia \xB7 \xFAltimos ${agg.trend.length} d\xEDas`;
       trendBox.appendChild(trendTitle);
       const trend = document.createElement("div");
       trend.className = "trend";
-      const maxTrend = Math.max(1, ...agg.trend.map((d) => d.count));
+      trend.style.setProperty("--days", String(agg.trend.length));
+      let maxTrend = 0;
+      let peakTrend = { day: "", count: 0 };
       for (const point of agg.trend) {
+        if (point.count > maxTrend) maxTrend = point.count;
+        if (point.count > peakTrend.count) peakTrend = point;
+      }
+      const trendTotal = agg.trend.reduce((sum, point) => sum + point.count, 0);
+      trend.setAttribute("role", "img");
+      trend.setAttribute(
+        "aria-label",
+        `Tendencia de uso en ${agg.trend.length} d\xEDas: total ${trendTotal} invocaciones; pico ${peakTrend.day} con ${peakTrend.count}.`
+      );
+      const maxTrendSafe = Math.max(1, maxTrend);
+      for (const [index, point] of agg.trend.entries()) {
         const col = document.createElement("div");
-        col.className = "trend-col";
+        col.className = `trend-col${point.count === maxTrend && point.count > 0 ? " is-peak" : ""}`;
         const bar = document.createElement("div");
-        bar.className = "trend-bar";
-        const pct = point.count ? Math.max(4, Math.round(point.count / maxTrend * 100)) : 0;
+        bar.className = `trend-bar${point.count ? "" : " zero"}`;
+        const pct = point.count ? Math.max(8, Math.round(point.count / maxTrendSafe * 100)) : 0;
         bar.style.height = `${Math.max(2, Math.round(pct / 100 * 78))}px`;
-        bar.style.opacity = point.count ? "0.85" : "0.18";
         col.title = `${point.day} \xB7 ${point.count} uso${point.count === 1 ? "" : "s"}`;
+        col.append(bar);
         const day = document.createElement("span");
         day.className = "trend-day";
-        day.textContent = point.day.slice(5);
-        col.append(bar, day);
+        day.textContent = index === 0 || index === agg.trend.length - 1 || index % 5 === 0 ? point.day.slice(8) : "";
+        col.appendChild(day);
         trend.appendChild(col);
       }
       trendBox.appendChild(trend);
+      const trendFoot = document.createElement("div");
+      trendFoot.className = "hint";
+      trendFoot.style.marginTop = "6px";
+      trendFoot.textContent = peakTrend.count ? `Pico: ${peakTrend.day} (${peakTrend.count} uso${peakTrend.count === 1 ? "" : "s"}) \xB7 Total: ${trendTotal}` : "Sin uso en el periodo.";
+      trendBox.appendChild(trendFoot);
       rightCol.appendChild(trendBox);
       grid.appendChild(rightCol);
       els.usageContent.appendChild(grid);
     }
-    const footnote = document.createElement("div");
-    footnote.className = "hint";
-    footnote.textContent = "Historial local en ~/.opencode-skills-bank/usage (solo IDs de skill, hora, proyecto, sesi\xF3n y origen; nunca prompts ni contenido). Retenci\xF3n: 90 d\xEDas. Historial anterior importable con el bot\xF3n Importar historial.";
-    els.usageContent.appendChild(footnote);
+    const privacy = document.createElement("details");
+    privacy.className = "privacy-note";
+    const summary = document.createElement("summary");
+    summary.textContent = "Privacidad y retenci\xF3n";
+    const p = document.createElement("p");
+    p.textContent = "Historial local en ~/.opencode-skills-bank/usage: solo IDs de skill, hora, proyecto, sesi\xF3n y origen; nunca prompts ni contenido. Retenci\xF3n: 90 d\xEDas. El historial anterior se importa con \xABImportar historial\xBB.";
+    privacy.append(summary, p);
+    els.usageContent.appendChild(privacy);
   }
   function renderControls() {
     const noProject = !state.directory;
     const busy = state.saving || state.loading;
-    els.activateVisible.disabled = busy || noProject;
-    els.deactivateVisible.disabled = busy || noProject;
-    els.deactivateAll.disabled = busy || noProject || state.active.size === 0;
+    const visible = filteredSkills();
+    const visibleAnyActive = visible.some((skill) => state.active.has(skill.id));
+    const visibleAnyInactive = visible.some((skill) => !state.active.has(skill.id));
+    const activeAll = activeEntries();
+    els.activateVisible.textContent = `Activar visibles (${visible.length})`;
+    els.activateVisible.disabled = busy || noProject || visible.length === 0 || !visibleAnyInactive;
+    els.deactivateVisible.textContent = `Desactivar visibles (${visible.length})`;
+    els.deactivateVisible.disabled = busy || noProject || visible.length === 0 || !visibleAnyActive;
+    els.deactivateAll.textContent = `Desactivar todas las activas (${activeAll.length})`;
+    els.deactivateAll.disabled = busy || noProject || activeAll.length === 0;
     els.undoBtn.hidden = !state.undo;
     els.undoBtn.disabled = busy || noProject;
+    if (els.undoBtn.hidden && els.bulkMenu.open) els.bulkMenu.open = false;
     els.saveBank.disabled = state.saving;
     els.reloadBank.disabled = state.loading;
+    els.refreshBtn.disabled = busy;
+    els.refreshBtn.textContent = state.loading ? "\u2026" : "\u21BB";
+    els.refreshBtn.setAttribute("aria-busy", String(state.loading));
     els.sortSelect.value = state.sort;
     els.categorySelect.value = state.categoryFilter;
     if (document.activeElement !== els.search) els.search.value = state.query;
   }
+  function captureUiState() {
+    const active2 = document.activeElement;
+    return {
+      focusKey: active2 && active2.dataset ? active2.dataset.focusKey || null : null,
+      list: els.list.scrollTop,
+      sidebar: els.sidebar.scrollTop,
+      detail: els.detailBody.scrollTop,
+      usage: els.usageContent.scrollTop,
+      project: els.projectContent.scrollTop
+    };
+  }
+  function restoreUiState(snap) {
+    els.list.scrollTop = snap.list;
+    els.sidebar.scrollTop = snap.sidebar;
+    els.detailBody.scrollTop = snap.detail;
+    els.usageContent.scrollTop = snap.usage;
+    els.projectContent.scrollTop = snap.project;
+    const key = pendingFocusKey || snap.focusKey;
+    pendingFocusKey = null;
+    if (!key) return;
+    if (key === "detail-close") {
+      els.closeDetail.focus({ preventScroll: true });
+      return;
+    }
+    const selector = `[data-focus-key="${String(key).replace(/"/g, '\\"')}"]`;
+    const target = document.querySelector(selector);
+    if (target && typeof target.focus === "function") target.focus({ preventScroll: true });
+  }
   function renderAll() {
+    const snap = captureUiState();
     renderVisibility();
     renderError();
     renderKpis();
@@ -12139,23 +12668,82 @@ Resumen/descripcion: ${skill.description}`;
     renderProject();
     if (!els.usagePane.hidden) renderUsage();
     renderControls();
+    restoreUiState(snap);
+  }
+  function openPanel(name) {
+    const isBank = name === "bank";
+    const open = isBank ? els.bankPanel.hidden : els.helpPanel.hidden;
+    closePanels(false);
+    if (!open) return;
+    if (isBank) {
+      els.bankPanel.hidden = false;
+      els.bankBtn.setAttribute("aria-expanded", "true");
+      els.bankError.hidden = true;
+      els.bankPath.focus();
+      els.bankPath.select();
+    } else {
+      els.helpPanel.hidden = false;
+      els.helpBtn.setAttribute("aria-expanded", "true");
+      els.helpClose.focus();
+    }
+  }
+  function closePanels(restoreFocus = true) {
+    const wasBank = !els.bankPanel.hidden;
+    const wasHelp = !els.helpPanel.hidden;
+    els.bankPanel.hidden = true;
+    els.helpPanel.hidden = true;
+    els.bankBtn.setAttribute("aria-expanded", "false");
+    els.helpBtn.setAttribute("aria-expanded", "false");
+    if (restoreFocus) {
+      if (wasBank) els.bankBtn.focus();
+      else if (wasHelp) els.helpBtn.focus();
+    }
+  }
+  function closeTransient() {
+    if (els.bulkMenu.open) {
+      els.bulkMenu.open = false;
+      return true;
+    }
+    if (!els.bankPanel.hidden || !els.helpPanel.hidden) {
+      closePanels(true);
+      return true;
+    }
+    if (state.layout === "compact" && state.detailOpen) {
+      closeDetail();
+      return true;
+    }
+    if (!els.toast.hidden) {
+      hideToast();
+      return true;
+    }
+    return false;
   }
   els.saveBank.addEventListener("click", saveBankPath);
-  els.reloadBank.addEventListener("click", () => {
-    void loadAll();
+  els.reloadBank.addEventListener("click", () => void loadAll());
+  els.refreshBtn.addEventListener("click", () => void loadAll());
+  els.bankBtn.addEventListener("click", () => openPanel("bank"));
+  els.helpBtn.addEventListener("click", () => openPanel("help"));
+  els.bankClose.addEventListener("click", () => closePanels(true));
+  els.helpClose.addEventListener("click", () => closePanels(true));
+  els.errorDismiss.addEventListener("click", () => {
+    state.error = "";
+    state.errorTitle = "";
+    state.errorRetry = null;
+    renderAll();
   });
-  els.refreshBtn.addEventListener("click", () => {
-    void loadAll();
+  els.errorRetry.addEventListener("click", () => {
+    const retry = state.errorRetry;
+    state.error = "";
+    state.errorTitle = "";
+    state.errorRetry = null;
+    if (retry) retry();
+    else renderAll();
   });
-  els.bankBtn.addEventListener("click", () => {
-    const next = els.bankPanel.hidden;
-    els.bankPanel.hidden = !next;
-    els.bankBtn.setAttribute("aria-expanded", String(next));
-  });
-  els.helpBtn.addEventListener("click", () => {
-    const next = els.helpPanel.hidden;
-    els.helpPanel.hidden = !next;
-    els.helpBtn.setAttribute("aria-expanded", String(next));
+  els.toastClose.addEventListener("click", hideToast);
+  els.toastAction.addEventListener("click", () => {
+    const action = state.toastActionHandler;
+    hideToast();
+    if (action) action();
   });
   els.search.addEventListener("input", () => {
     state.query = els.search.value;
@@ -12173,12 +12761,39 @@ Resumen/descripcion: ${skill.description}`;
     saveUiState();
     renderAll();
   });
-  els.activateVisible.addEventListener("click", () => setVisibleActive(true));
-  els.deactivateVisible.addEventListener("click", () => setVisibleActive(false));
-  els.deactivateAll.addEventListener("click", deactivateAll);
-  els.undoBtn.addEventListener("click", undoActive);
+  els.activateVisible.addEventListener("click", () => {
+    els.bulkMenu.open = false;
+    void setVisibleActive(true);
+  });
+  els.deactivateVisible.addEventListener("click", () => {
+    els.bulkMenu.open = false;
+    void setVisibleActive(false);
+  });
+  els.deactivateAll.addEventListener("click", () => {
+    els.bulkMenu.open = false;
+    void deactivateAll();
+  });
+  els.undoBtn.addEventListener("click", () => void undoActive());
   els.closeDetail.addEventListener("click", closeDetail);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      if (els.confirmDialog.open) return;
+      if (closeTransient()) event.preventDefault();
+    }
+  });
+  document.addEventListener("click", (event) => {
+    if (!els.bulkMenu.open) return;
+    if (!els.bulkMenu.contains(event.target)) els.bulkMenu.open = false;
+  });
+  document.addEventListener("click", (event) => {
+    if (els.bankPanel.hidden && els.helpPanel.hidden) return;
+    if (els.bankPanel.contains(event.target) || els.helpPanel.contains(event.target)) return;
+    if (event.target === els.bankBtn || event.target.closest("#bankBtn")) return;
+    if (event.target === els.helpBtn || event.target.closest("#helpBtn")) return;
+    closePanels(false);
+  });
   for (const btn of els.compactTabs.querySelectorAll("[data-ctab]")) {
+    btn.dataset.focusKey = `ctab:${btn.dataset.ctab}`;
     btn.addEventListener("click", () => {
       state.compactTab = btn.dataset.ctab;
       state.detailOpen = false;
@@ -12188,6 +12803,7 @@ Resumen/descripcion: ${skill.description}`;
     });
   }
   for (const btn of els.expandedTabs.querySelectorAll("[data-etab]")) {
+    btn.dataset.focusKey = `etab:${btn.dataset.etab}`;
     btn.addEventListener("click", () => {
       state.expandedTab = btn.dataset.etab;
       saveUiState();
@@ -12199,6 +12815,27 @@ Resumen/descripcion: ${skill.description}`;
     const changed = updateLayout(state.surface);
     if (changed) renderAll();
   });
+  function initStaticFocusKeys() {
+    const pairs2 = [
+      [els.search, "search"],
+      [els.categorySelect, "category"],
+      [els.sortSelect, "sort"],
+      [els.bankPath, "bank-path"],
+      [els.saveBank, "bank-save"],
+      [els.reloadBank, "bank-reload"],
+      [els.refreshBtn, "refresh"],
+      [els.bankBtn, "bank-btn"],
+      [els.helpBtn, "help-btn"],
+      [els.bankClose, "bank-close"],
+      [els.helpClose, "help-close"],
+      [els.closeDetail, "close-detail"],
+      [els.undoBtn, "undo"],
+      [els.activateVisible, "bulk-activate"],
+      [els.deactivateVisible, "bulk-deactivate"],
+      [els.deactivateAll, "bulk-deactivate-all"]
+    ];
+    for (const [el2, key] of pairs2) if (el2) el2.dataset.focusKey = key;
+  }
   async function init() {
     if (!state.uiLoaded) {
       state.uiLoaded = true;
@@ -12221,15 +12858,18 @@ Resumen/descripcion: ${skill.description}`;
     }
     await loadAll();
   }
+  initStaticFocusKeys();
   host.onReady((ctx) => {
     applyHostReady(ctx, document.documentElement);
     updateLayout(ctx.surface);
     els.project.textContent = ctx.directory || "Sin proyecto abierto";
+    els.project.title = ctx.directory || "";
     const changed = state.directory !== ctx.directory;
     state.directory = ctx.directory;
     if (changed || !state.initialized) {
       state.initialized = true;
       state.detailOpen = false;
+      state.selectedId = state.selectedId || null;
       void init();
     } else {
       renderAll();
