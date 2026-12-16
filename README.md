@@ -38,9 +38,11 @@ La extensión escanea `.opencode/skills`, `.claude/skills`, `.agents/skills` y l
 - Las **cargas automáticas** del modelo se registran con el plugin incluido (`plugin/index.js`, permiso “Añadir un plugin a OpenCode”): observa la herramienta `skill` y escribe `~/.opencode-skills-bank/usage/events-plugin.jsonl`.
 - Privacidad: solo metadatos locales (timestamp, proyecto, sesión, ID de skill, origen). Nunca prompts ni contenido de conversaciones. Retención 90 días y botón **Borrar historial**.
 
-### Importar historial anterior (backfill)
+### Importar historial anterior (integrado en la extensión)
 
-Para no empezar desde cero, el repo incluye un importador que lee la base local de OpenCode (sesiones V1 y V2) y genera eventos para las skills del banco actual:
+En la pestaña **Uso**, el botón **Importar historial** lee la base local de OpenCode (sesiones V1 y V2) mediante el servicio local incluido en la extensión y genera eventos para las skills del banco actual. Requiere aprobar el permiso **Ejecutar un servicio local**.
+
+El mismo importador está disponible por CLI como alternativa:
 
 ```bash
 npm run backfill                 # importa solo skills del banco actual
@@ -59,7 +61,8 @@ npm run backfill -- --all-skills # incluye cualquier skill histórica
 3. Aprueba los permisos:
    - leer/escribir archivos del proyecto abierto (`files`);
    - leer el banco en `~/Documents/opencode-skills/**` o `~/opencode-skills/**` y el almacén de uso `~/.opencode-skills-bank/**`;
-   - añadir el plugin de OpenCode para registrar uso automático.
+   - añadir el plugin de OpenCode para registrar uso automático;
+   - ejecutar un servicio local (para el botón **Importar historial**).
 4. Abre el panel **Skills Bank** en el rail o la página completa.
 
 ## Formato del banco

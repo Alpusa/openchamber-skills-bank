@@ -120,6 +120,7 @@ const state = {
   usageRange: 30,
   usageScope: "project",
   usageLoading: false,
+  importing: false,
   clearArmed: false,
   undo: null,
   toastTimer: null,
@@ -304,6 +305,43 @@ async function loadUsageRaw() {
     state.usageErrors = [errorText(error)];
   } finally {
     state.usageLoading = false;
+  }
+}
+
+async function importHistory() {
+  if (state.importing) return;
+  state.importing = true;
+  renderAll();
+  try {
+    const response = await host.serviceRequest({
+      method: "POST",
+      path: "/backfill",
+      body: JSON.stringify({ bankPath: state.bankPath }),
+    });
+    let data = null;
+    try {
+      data = JSON.parse(response.body);
+    } catch {
+      data = null;
+    }
+    if (!data || data.ok === false || response.status >= 400) {
+      throw new Error(data?.error || `HTTP ${response.status}`);
+    }
+    await loadUsageRaw();
+    showToast(`Historial importado: ${data.imported} eventos de ${data.allowedSkills ?? "todas las"} skills del banco.`, "success");
+  } catch (error) {
+    const code = error instanceof HostRequestError ? error.code : "";
+    if (code === "NO_SERVICE") {
+      showToast(
+        "El servicio local no está aprobado o no está disponible. Activa el permiso «Ejecutar un servicio local» en Settings → Extensions.",
+        "error",
+      );
+    } else {
+      showToast(`No se pudo importar el historial: ${errorText(error)}`, "error");
+    }
+  } finally {
+    state.importing = false;
+    renderAll();
   }
 }
 
@@ -1276,7 +1314,14 @@ function renderUsage() {
     }
     renderAll();
   });
-  controls.append(period, scope, refreshUsage, clearBtn);
+  const importBtn = document.createElement("button");
+  importBtn.type = "button";
+  importBtn.className = "btn small";
+  importBtn.textContent = state.importing ? "Importando..." : "Importar historial";
+  importBtn.title = "Lee la base local de OpenCode e importa las llamadas históricas a skills del banco";
+  importBtn.disabled = state.importing || state.loading;
+  importBtn.addEventListener("click", () => void importHistory());
+  controls.append(period, scope, importBtn, refreshUsage, clearBtn);
   els.usageContent.appendChild(controls);
 
   if (state.usageErrors.length) {
@@ -1322,7 +1367,7 @@ function renderUsage() {
     const msg = document.createElement("div");
     msg.className = "insight";
     msg.innerHTML =
-      "<b>Aún no hay invocaciones registradas en este periodo.</b><br>Las invocaciones manuales desde <b>Invocar</b> se registran siempre. Para registrar también las cargas automáticas que hace el modelo, instala la extensión con permiso de <b>Añadir un plugin a OpenCode</b> y vuelve a abrir OpenCode. Para importar el historial anterior ejecuta <code>npm run backfill</code> en el repo de la extensión y pulsa <b>Actualizar uso</b>.";
+      "<b>Aún no hay invocaciones registradas en este periodo.</b><br>Las invocaciones manuales desde <b>Invocar</b> se registran siempre. Para registrar también las cargas automáticas que hace el modelo, instala la extensión con permiso de <b>Añadir un plugin a OpenCode</b> y vuelve a abrir OpenCode. Para importar el historial anterior pulsa <b>Importar historial</b>.";
     empty.appendChild(msg);
     els.usageContent.appendChild(empty);
   } else {
@@ -1468,7 +1513,7 @@ function renderUsage() {
   const footnote = document.createElement("div");
   footnote.className = "hint";
   footnote.textContent =
-    "Historial local en ~/.opencode-skills-bank/usage (solo IDs de skill, hora, proyecto, sesión y origen; nunca prompts ni contenido). Retención: 90 días. Historial anterior importable con npm run backfill.";
+    "Historial local en ~/.opencode-skills-bank/usage (solo IDs de skill, hora, proyecto, sesión y origen; nunca prompts ni contenido). Retención: 90 días. Historial anterior importable con el botón Importar historial.";
   els.usageContent.appendChild(footnote);
 }
 

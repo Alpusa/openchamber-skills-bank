@@ -32,6 +32,10 @@
         "~/opencode-skills/**",
         "~/.opencode-skills-bank/**"
       ],
+      "service": {
+        "entry": "service/main.js",
+        "runtime": "host"
+      },
       "opencodePlugin": "plugin"
     }
   },

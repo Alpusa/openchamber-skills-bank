@@ -36,6 +36,7 @@ La primera UI de la extensión escondía paquetes y filtros en el panel compacto
 - La extensión lee ambos JSONL (`events-extension.jsonl` + `events-plugin.jsonl`), deduplica por `callId`, agrega por proyecto/skill/día/hora y aplica retención de 90 días.
 - Se registran solo metadatos (timestamp, proyecto, sesión, ID de skill, trigger); nunca prompts ni contenido. Hay borrado de historial.
 - Métricas: ranking, tokens estimados (`bodyTokens × invocaciones`), heatmap 7×24, tendencia, activas sin uso e inactivas con uso manual.
+- **Importar historial integrado**: `service/main.js` expone `POST /backfill` y lee la base local de OpenCode (`opencode.db`, sesiones V1 y V2) con `node:sqlite` para generar `events-backfill.jsonl`; el botón de la pestaña Uso lo invoca vía `host.serviceRequest` sin depender de un CLI externo.
 
 ## Resultados de validación (OpenCode 2.4.6)
 

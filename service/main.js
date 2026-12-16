@@ -1,0 +1,79 @@
+import http from "node:http";
+import { defaultDbPath, expandHome, runBackfill } from "../scripts/backfill-core.mjs";
+
+const HOST = "127.0.0.1";
+const PORT = Number(process.env.OPENCHAMBER_SERVICE_PORT || 0);
+const TOKEN = process.env.OPENCHAMBER_SERVICE_TOKEN || "";
+
+function json(res, status, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, { "content-type": "application/json; charset=utf-8", "content-length": Buffer.byteLength(body) });
+  res.end(body);
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > 100_000) {
+        reject(new Error("Cuerpo demasiado grande"));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const auth = req.headers.authorization || "";
+    if (TOKEN && auth !== `Bearer ${TOKEN}`) return json(res, 401, { ok: false, error: "unauthorized" });
+    const url = new URL(req.url, "http://127.0.0.1");
+    if (req.method === "GET" && url.pathname === "/health") return json(res, 200, { ok: true });
+    if (req.method === "POST" && url.pathname === "/backfill") {
+      let payload = {};
+      try {
+        const raw = await readBody(req);
+        payload = raw ? JSON.parse(raw) : {};
+      } catch {
+        return json(res, 400, { ok: false, error: "JSON inválido" });
+      }
+      const bankDir = expandHome(payload.bankPath || "~/Documents/opencode-skills");
+      const dbPath = expandHome(payload.dbPath || defaultDbPath());
+      const outPath = expandHome(payload.outPath || "~/.opencode-skills-bank/usage/events-backfill.jsonl");
+      try {
+        const summary = await runBackfill({
+          bankDir,
+          dbPath,
+          outPath,
+          allSkills: Boolean(payload.allSkills),
+          dryRun: Boolean(payload.dryRun),
+        });
+        return json(res, 200, { ok: true, ...summary });
+      } catch (error) {
+        return json(res, 500, { ok: false, error: error?.message || String(error) });
+      }
+    }
+    return json(res, 404, { ok: false, error: "not found" });
+  } catch (error) {
+    return json(res, 500, { ok: false, error: error?.message || String(error) });
+  }
+});
+
+server.listen(PORT, HOST, () => {
+  const address = server.address();
+  const port = typeof address === "object" && address ? address.port : PORT;
+  console.log(`skills-bank service listening on http://${HOST}:${port}`);
+});
+
+function shutdown() {
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 1500).unref();
+}
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);

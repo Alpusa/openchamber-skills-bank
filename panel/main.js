@@ -10833,6 +10833,7 @@ ${description}`),
     usageRange: 30,
     usageScope: "project",
     usageLoading: false,
+    importing: false,
     clearArmed: false,
     undo: null,
     toastTimer: null
@@ -10990,6 +10991,42 @@ ${description}`),
       state.usageErrors = [errorText2(error)];
     } finally {
       state.usageLoading = false;
+    }
+  }
+  async function importHistory() {
+    if (state.importing) return;
+    state.importing = true;
+    renderAll();
+    try {
+      const response = await host.serviceRequest({
+        method: "POST",
+        path: "/backfill",
+        body: JSON.stringify({ bankPath: state.bankPath })
+      });
+      let data = null;
+      try {
+        data = JSON.parse(response.body);
+      } catch {
+        data = null;
+      }
+      if (!data || data.ok === false || response.status >= 400) {
+        throw new Error(data?.error || `HTTP ${response.status}`);
+      }
+      await loadUsageRaw();
+      showToast(`Historial importado: ${data.imported} eventos de ${data.allowedSkills ?? "todas las"} skills del banco.`, "success");
+    } catch (error) {
+      const code = error instanceof HostRequestError ? error.code : "";
+      if (code === "NO_SERVICE") {
+        showToast(
+          "El servicio local no est\xE1 aprobado o no est\xE1 disponible. Activa el permiso \xABEjecutar un servicio local\xBB en Settings \u2192 Extensions.",
+          "error"
+        );
+      } else {
+        showToast(`No se pudo importar el historial: ${errorText2(error)}`, "error");
+      }
+    } finally {
+      state.importing = false;
+      renderAll();
     }
   }
   async function loadAll() {
@@ -11893,7 +11930,14 @@ Resumen/descripcion: ${skill.description}`;
       }
       renderAll();
     });
-    controls.append(period, scope, refreshUsage, clearBtn);
+    const importBtn = document.createElement("button");
+    importBtn.type = "button";
+    importBtn.className = "btn small";
+    importBtn.textContent = state.importing ? "Importando..." : "Importar historial";
+    importBtn.title = "Lee la base local de OpenCode e importa las llamadas hist\xF3ricas a skills del banco";
+    importBtn.disabled = state.importing || state.loading;
+    importBtn.addEventListener("click", () => void importHistory());
+    controls.append(period, scope, importBtn, refreshUsage, clearBtn);
     els.usageContent.appendChild(controls);
     if (state.usageErrors.length) {
       const warn2 = document.createElement("div");
@@ -11934,7 +11978,7 @@ Resumen/descripcion: ${skill.description}`;
       empty.className = "usage-box";
       const msg = document.createElement("div");
       msg.className = "insight";
-      msg.innerHTML = "<b>A\xFAn no hay invocaciones registradas en este periodo.</b><br>Las invocaciones manuales desde <b>Invocar</b> se registran siempre. Para registrar tambi\xE9n las cargas autom\xE1ticas que hace el modelo, instala la extensi\xF3n con permiso de <b>A\xF1adir un plugin a OpenCode</b> y vuelve a abrir OpenCode. Para importar el historial anterior ejecuta <code>npm run backfill</code> en el repo de la extensi\xF3n y pulsa <b>Actualizar uso</b>.";
+      msg.innerHTML = "<b>A\xFAn no hay invocaciones registradas en este periodo.</b><br>Las invocaciones manuales desde <b>Invocar</b> se registran siempre. Para registrar tambi\xE9n las cargas autom\xE1ticas que hace el modelo, instala la extensi\xF3n con permiso de <b>A\xF1adir un plugin a OpenCode</b> y vuelve a abrir OpenCode. Para importar el historial anterior pulsa <b>Importar historial</b>.";
       empty.appendChild(msg);
       els.usageContent.appendChild(empty);
     } else {
@@ -12066,7 +12110,7 @@ Resumen/descripcion: ${skill.description}`;
     }
     const footnote = document.createElement("div");
     footnote.className = "hint";
-    footnote.textContent = "Historial local en ~/.opencode-skills-bank/usage (solo IDs de skill, hora, proyecto, sesi\xF3n y origen; nunca prompts ni contenido). Retenci\xF3n: 90 d\xEDas. Historial anterior importable con npm run backfill.";
+    footnote.textContent = "Historial local en ~/.opencode-skills-bank/usage (solo IDs de skill, hora, proyecto, sesi\xF3n y origen; nunca prompts ni contenido). Retenci\xF3n: 90 d\xEDas. Historial anterior importable con el bot\xF3n Importar historial.";
     els.usageContent.appendChild(footnote);
   }
   function renderControls() {
