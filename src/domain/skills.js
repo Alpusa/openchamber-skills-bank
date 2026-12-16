@@ -87,9 +87,9 @@ export function activeTokensFor(entries) {
 }
 
 export function budgetInfo(tokens) {
-  if (tokens > 2000) return { key: "bad", label: "Alto" };
-  if (tokens > 1000) return { key: "warn", label: "Cerca del límite" };
-  return { key: "ok", label: "Óptimo" };
+  if (tokens > 2000) return { key: "bad", label: "Alto", labelKey: "budget.bad" };
+  if (tokens > 1000) return { key: "warn", label: "Cerca del límite", labelKey: "budget.warn" };
+  return { key: "ok", label: "Óptimo", labelKey: "budget.ok" };
 }
 
 export function selectedSkill(state) {

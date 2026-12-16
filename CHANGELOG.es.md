@@ -1,0 +1,63 @@
+# Changelog
+
+[English](CHANGELOG.md) · **Español**
+
+Todos los cambios relevantes del proyecto se documentan aquí. El formato sigue [Keep a Changelog](https://keepachangelog.com/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
+
+## [0.6.0] - 2026-12-16
+
+### Añadido
+- **Interfaz bilingüe**: español e inglés con selector `Auto` / `Español` / `English` en la barra superior; preferencia guardada por usuario, traducciones estáticas y dinámicas, plurales y formato de fechas/números por idioma.
+- **Repositorio bilingüe**: README, changelog, arquitectura, formato del banco, marca, guía de publicación y ADRs en inglés y español.
+- **Guía de publicación** con checks previos, validación del manifiesto, pasos de release en GitHub, checklist de instalación/permisos y smoke test posterior.
+- Opción CLI `--lang es|en` para la ayuda y salida de `scripts/backfill-usage.mjs`.
+- Pulido de la barra superior: altura y estilo consistentes, iconos SVG para ayuda/ruta/recargar, selector de idioma con globo y chevrón, spinner de carga y mejor contraste de botones primarios deshabilitados.
+- Pruebas de integración HTTP del servicio (auth, validación de rutas, inspect/import, finalize move, rollback), JSONC, catálogo corrupto, fallo de rename, reglas wildcard y paridad/plurales i18n (29 pruebas en total).
+
+### Cambiado
+- Reemplazo de skills más seguro: la copia se verifica en staging antes de tocar la skill actual; la versión anterior se aparta en `.backups` y se restaura si falla el rename final.
+- Un `catalog.json` corrupto ya no se sobrescribe: la importación falla, se revierte la copia del banco y se conserva el catálogo original.
+- El diálogo de importación bloquea Cancelar, campos, Revisar y cierre con `Escape` mientras hay una inspección o importación en curso.
+- Endurecimiento del servicio local: `bankPath` debe pertenecer a las raíces permitidas y existir; los directorios de proyecto deben ser absolutos y existir; el destino siempre queda en `<banco>/skills/<id>`; `/finalize-skill-move` exige ID + checksum SHA-256 coincidente de copia y origen; `/rollback-skill-import` solo restaura backups dentro de `.backups`; `/backfill` solo acepta la base y salida por defecto.
+- El servicio local analiza `.opencode/opencode.json(c)` con `jsonc-parser` real (comentarios, comas finales y valores entre comillas incluidos) y se empaqueta en `service/bundle.mjs`.
+- Las reglas wildcard (`allow`/`deny` con `*`) se reflejan en el estado activo inicial de las skills conocidas.
+- «Desactivar sin uso» ahora considera todas las skills activas sin uso (incluidas externas gestionadas) y su confirmación refleja el mismo alcance.
+- CI valida ambos bundles versionados (`panel/main.js` y `service/bundle.mjs`).
+
+## [0.5.0] - 2026-12-16
+
+- Logo original **Capas / Stack** (`icon.svg`) y marca SVG en el panel; nota de marca y trademark en `docs/*/brand.md`.
+- Importación atómica: la copia y el catálogo se confirman antes de borrar el origen; rollback con backup si falla `catalog.json`; borrado del origen verificado por checksum.
+- El servicio local también escanea rutas locales declaradas en el array `skills` de `.opencode/opencode.json(c)`.
+- Validación de rutas relativas sin proyecto abierto; pausa del refresco de uso mientras el diálogo de importación está abierto.
+- Retención/rangos de uso: rangos de 180 y 365 días disponibles en la UI para el histórico importado.
+- `engines.openchamber` actualizado a `>=2.10.0`; el catálogo guarda `licenseFiles`; resumen colapsable de Proyecto con texto estable.
+
+## [0.4.0] - 2026-12-16
+
+- **Guardar en el banco / Importar desde ruta**: copia o mueve skills externas al banco personal.
+- Endpoints del servicio local `/inspect-skill` y `/import-skill` con validación de ID/frontmatter, verificación SHA-256, detección de licencias, copia de recursos/binarios y bloqueo de `move` sobre junctions/symlinks.
+- Conflictos de ID: confirmación + backup automático en `.backups/<id>-<timestamp>/`.
+- Procedencia y licencia registradas en `catalog.json` (`origin: imported`, `importedFrom`, `importedAt`, `importMode`, `checksum`).
+- Documentación completa del formato del banco en `docs/*/bank-format.md`, incluyendo notas legales/de licencias.
+- Pruebas de importación (copia, mover, conflicto, reemplazo con backup, ID inválido, skill plana y catálogo).
+
+## [0.3.0] - 2026-12-16
+
+- Arquitectura limpia por capas: `domain/`, `application/`, `infrastructure/`, `ui/` y `main.js` como composition root.
+- UI compacta y expandida con pestañas Skills / Paquetes / Proyecto / Uso, detalle con switch y accesibilidad/foco mejorados.
+- Reglas de permisos nativas `allow`/`deny` por ID con migración desde `deny *`.
+- Detecta skills existentes del proyecto (incluidos junctions/symlinks heredados vía servicio local) y sincroniza su estado activo por defecto.
+- Analítica de uso local: ranking, tokens estimados, heatmap, tendencia, filtros por día/hora, gráficas accionables, copia de informe y refresco automático.
+- Plugin de OpenCode para registrar cargas automáticas (`execute.before` sobre `skill`) con deduplicación por `callId`.
+- Backfill de historial integrado en la extensión (`service/main.js`) y CLI alternativa (`npm run backfill`).
+- Confirmaciones con impacto/coste, toasts con Deshacer, estados de paquetes y pulido visual/UX.
+
+## [0.2.0] - 2026-12-16
+
+- Rediseño B+ de 3 columnas, KPIs, filtros, búsqueda y vista previa de `SKILL.md`.
+- Separación del repositorio de la extensión respecto al banco privado de skills.
+
+## [0.1.0] - 2026-12-16
+
+- Versión inicial de la extensión ligera sobre OpenCode V2 (`skills` + permisos por proyecto) con panel compacto y página completa.

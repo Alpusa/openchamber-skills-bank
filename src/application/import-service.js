@@ -45,11 +45,12 @@ export async function importSkillViaService(
   });
 }
 
-export async function finalizeSkillMoveViaService(host, { directory, sourcePath, bankPath, expectedChecksum }) {
+export async function finalizeSkillMoveViaService(host, { directory, sourcePath, bankPath, id, expectedChecksum }) {
   return postService(host, "/finalize-skill-move", {
     directory: directory || null,
     sourcePath,
     bankPath,
+    id: id || null,
     expectedChecksum: expectedChecksum || null,
   });
 }
@@ -65,14 +66,23 @@ export async function rollbackImportedSkillViaService(host, { bankPath, id, back
 export async function registerImportedSkill(host, bankPath, result) {
   const catalogPath = `${bankPath}/catalog.json`;
   let text = '{\n  "skills": {}\n}\n';
+  let existed = false;
   try {
     const { content } = await host.readFile(catalogPath);
     text = content;
+    existed = true;
   } catch (error) {
     if (error?.code !== "NOT_FOUND") throw error;
   }
-  const parsed = parseJsonc(text, [], { allowTrailingComma: true, disallowComments: false });
-  const valid = parsed && typeof parsed === "object" && !Array.isArray(parsed);
+  const errors = [];
+  const parsed = parseJsonc(text, errors, { allowTrailingComma: true, disallowComments: false });
+  const valid = !errors.length && parsed && typeof parsed === "object" && !Array.isArray(parsed);
+  if (existed && !valid) {
+    throw new Error("catalog.json existe pero no es un JSONC válido; no se sobrescribió el catálogo.");
+  }
+  if (valid && parsed.skills !== undefined && (!parsed.skills || typeof parsed.skills !== "object" || Array.isArray(parsed.skills))) {
+    throw new Error("catalog.json tiene un campo «skills» inválido; no se sobrescribió el catálogo.");
+  }
   const baseText = valid ? text : '{\n  "skills": {}\n}\n';
   const existingSkills =
     valid && parsed.skills && typeof parsed.skills === "object" && !Array.isArray(parsed.skills) ? parsed.skills : {};

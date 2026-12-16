@@ -4,9 +4,11 @@
 - **Estado:** Aceptado
 - **Contexto:** `opencode-skills` (banco personal + `skillctl` + `skill-server` + materialización por copias/junction)
 
+[English](../../en/decisions/ADR-001-extension-openchamber-bank.md) · **Español**
+
 ## Contexto
 
-El banco actual mantiene 76 skills curadas, paquetes por tipo de proyecto, catálogo de licencias/créditos y estimación de tokens. Sin embargo, el runtime propio (`scripts/skill-server.mjs`, `web/index.html`, plugin `skill-server.ts`, materialización por copias + junction padre y limpieza de caché de OpenCode) duplica funciones que OpenCode V2 y OpenChamber ya ofrecen de forma nativa:
+El banco anterior mantenía skills curadas, paquetes por tipo de proyecto, catálogo de licencias/créditos y estimación de tokens. Sin embargo, su runtime propio (`scripts/skill-server.mjs`, `web/index.html`, plugin `skill-server.ts`, materialización por copias + junction padre y limpieza de caché de OpenCode) duplicaba funciones que OpenCode V2 y OpenChamber ya ofrecen de forma nativa:
 
 - OpenCode V2 descubre skills en `.opencode/skills`, `~/.config/opencode/skills`, `.claude/skills`, `.agents/skills` y en el array `skills` de la configuración (incluye catálogos HTTP).
 - OpenCode V2 recarga configuración/skills en caliente sin reiniciar.
@@ -17,18 +19,18 @@ El objetivo del usuario es un banco personal por persona, con activación/desact
 
 ## Decisión
 
-Adoptar la **arquitectura ligera**: una extensión de OpenChamber como interfaz y generador de configuración nativa, sin servidor HTTP propio, sin token, sin puerto, sin copias materializadas ni junctions.
+Adoptar la **arquitectura ligera**: una extensión de OpenChamber como interfaz y generador de configuración nativa, sin servidor HTTP propio de skills, sin token, sin puerto, sin copias materializadas ni junctions.
 
 1. **Banco único configurable por usuario.** La ruta del banco se guarda en `host.storage` de la extensión (por defecto `~/Documents/opencode-skills`). El banco sigue siendo la fuente de verdad (`skills/`, `packages.json`, `catalog.json`).
 2. **Configuración nativa por proyecto.** La extensión escribe en el proyecto actual la configuración de OpenCode V2:
    - `skills: ["<bankPath>/skills"]`
-   - `permissions`: `{ action: "skill", resource: "*", effect: "deny" }` y una regla `allow` por cada skill activa.
+   - `permissions`: reglas explícitas `allow`/`deny` por ID de skill gestionada (evolucionado desde el modelo inicial `deny *` + `allow`; ver ADR-002).
    Se preservan las claves ajenas del archivo y solo se gestionan las reglas `skill` y la entrada del banco en `skills`.
 3. **Activas vs. inactivas.**
    - Activas: OpenCode las anuncia al modelo (solo `name + description` por sesión) y el modelo puede cargarlas automáticamente.
    - Inactivas: `deny` las oculta al modelo y no consumen tokens de sesión.
 4. **Invocación bajo demanda.** Al no existir en OpenCode V2 un `deny` que permita carga explícita por proyecto, la extensión incluye una acción **Invocar** que lee el `SKILL.md` del banco y coloca las instrucciones en el composer del chat mediante `host.compose(...)`. El usuario decide enviarlas.
-5. **Mantenimiento del banco por CLI.** `validate.mjs`, `est_tokens.mjs` y la actualización upstream siguen siendo scripts del repo; la extensión no ejecuta procesos ni Git en la fase 1.
+5. **Mantenimiento del banco por CLI.** La validación del banco, la estimación de tokens y la actualización upstream siguen siendo scripts del repo; la extensión no ejecuta procesos ni Git.
 
 ## Resultados del spike (2026-12-16)
 
@@ -46,28 +48,26 @@ Validado en proyecto temporal con OpenCode `v2.4.6` y banco de prueba con dos sk
 - Se elimina el servidor HTTP autostart, el dashboard duplicado, las copias materializadas y los junctions.
 - Sin duplicación de archivos por proyecto: el banco es fuente única.
 - La extensión puede publicarse para que cada usuario configure su propio banco y sus propias activaciones por proyecto.
-- El ahorro de tokens es verificable: skills inactivas no aparecen en la lista anunciada al modelo.
+- El ahorro de tokens es verificable: las skills inactivas no aparecen en la lista anunciada al modelo.
 
 ### Limitaciones y compromisos
-- Los patrones de `filesystem` de la extensión son estáticos en el manifiesto; el MVP admite bancos en `~/Documents/opencode-skills/**` y `~/opencode-skills/**`. Otras rutas requerirían ajustar el manifiesto o añadir un servicio local.
-- La extensión necesita permisos `files` y `filesystem` (banco).
-- La acción Invocar coloca el texto en el composer; no envía automáticamente para evitar consumo accidental.
-- La edición de `.opencode/opencode.json(c)` debe ser idempotente y preservar claves ajenas; el MVP reemplaza las reglas `skill` existentes del proyecto.
-- La limpieza del runtime anterior se hará después de instalar y validar la extensión en OpenChamber y migrar un proyecto de prueba.
+- Los patrones de `filesystem` de la extensión son estáticos en el manifiesto; los bancos admitidos son `~/Documents/opencode-skills/**` y `~/opencode-skills/**`. Otras rutas requieren ajustar el manifiesto o ampliar el servicio local.
+- La extensión necesita permisos `files`, `filesystem` y (para detección/uso/importación) permisos de servicio local y plugin.
+- La acción Invocar solo coloca texto en el composer; no envía automáticamente para evitar consumo accidental.
+- La edición de `.opencode/opencode.json(c)` debe ser idempotente y preservar claves/comentarios ajenos.
 
 ## Plan de migración
 
-1. Instalar `extension/` desde Settings → Extensions en OpenChamber y aprobar permisos.
+1. Instalar la extensión desde Settings → Extensions en OpenChamber y aprobar permisos.
 2. Probar en un proyecto temporal: configurar banco, activar/desactivar, verificar lista de skills y tokens.
 3. Migrar un proyecto real pequeño y comparar consumo/lista de skills.
-4. Retirar `scripts/skill-server.mjs`, `web/index.html`, plugin `~/.config/opencode/plugins/skill-server.ts`, materialización/junctions y comandos `/skill-*` obsoletos; reducir `skillctl` a mantenimiento del banco.
+4. Retirar el runtime anterior (`scripts/skill-server.mjs`, `web/index.html`, plugin `~/.config/opencode/plugins/skill-server.ts`, materialización/junctions y comandos `/skill-*` obsoletos) cuando ya no sea necesario; reducir `skillctl` a mantenimiento del banco.
 
-## Estado de implementación
+## Estado de implementación (v0.6.0)
 
 La extensión vive en su propio repositorio (`openchamber-skills-bank`), separada del banco privado de skills (`opencode-skills`).
 
-- `package.json` con manifiesto OpenChamber (`skills-bank`, panel + página, capability `files`, filesystem patterns del banco).
-- Código modular: `src/main.js` (UI/estado), `src/bank.js` (lectura del banco), `src/config.js` (merge JSONC + reglas nativas) y bundle `panel/main.js` generado con esbuild.
-- UI B+ (dashboard de gestión): KPIs de activas/tokens/ahorro/paquetes, filtros por estado y categoría, orden, paquetes con cobertura, acciones masivas, detalle con vista previa de `SKILL.md`, ayuda “¿Cómo funciona?”, persistencia de filtros/selección y diseño responsive.
-- Pruebas unitarias de configuración JSONC y lectura de banco (`npm test`).
-- Verificado: build, sintaxis, tests (6/6), patrones de filesystem y capabilities reconocidos por `@openchamber/sdk`. Pendiente: instalar la carpeta del nuevo repo en OpenChamber, aprobar permisos y probar la UI real.
+- `package.json` con manifiesto OpenChamber (`skills-bank`, panel + página, capability `files`, patrones de filesystem del banco, servicio local empaquetado y plugin de OpenCode).
+- Código por capas bajo `src/` (`domain`, `application`, `infrastructure`, `ui`, composition root `main.js`), bundle `panel/main.js`, bundle `service/bundle.mjs` y `plugin/index.js`.
+- Interfaz bilingüe (español/inglés), layouts compacto y expandido, descubrimiento de proyecto con consentimiento, importación copiar/mover con verificación SHA-256 y backups, analítica/backfill de uso, pruebas (29/29) y documentación bilingüe.
+- Validado con OpenChamber `2.10.2` / OpenCode `2.4.6`; se distribuye desde el repositorio Git sin paso de compilación.

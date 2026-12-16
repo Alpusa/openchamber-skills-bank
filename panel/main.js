@@ -4105,17 +4105,23 @@ ${GUEST_UI_LOOK_CSS}`;
     }
     return effect;
   }
-  function activeFromConfig(config) {
+  function activeFromConfig(config, skillIds = null) {
     const rules = Array.isArray(config?.permissions) ? config.permissions : [];
     const states = /* @__PURE__ */ new Map();
     for (const rule of rules) {
       if (!rule || rule.action !== "skill" || typeof rule.resource !== "string") continue;
-      if (rule.resource === "*") {
-        if (rule.effect === "deny") states.clear();
+      if (rule.resource.includes("*")) {
+        if (rule.resource === "*" && rule.effect === "deny") states.clear();
         continue;
       }
-      if (rule.resource.includes("*")) continue;
       states.set(rule.resource, rule.effect === "allow");
+    }
+    if (Array.isArray(skillIds)) {
+      for (const id of skillIds) {
+        if (typeof id !== "string" || !id || id === "*") continue;
+        const effect = skillEffect(config, id);
+        if (effect !== null) states.set(id, effect === "allow");
+      }
     }
     return new Set([...states.entries()].filter(([, active2]) => active2).map(([id]) => id));
   }
@@ -5005,13 +5011,13 @@ ${GUEST_UI_LOOK_CSS}`;
   var defaultTagPrefix = "tag:yaml.org,2002:";
   function findTagObject(value, tagName, tags) {
     if (tagName) {
-      const match = tags.filter((t) => t.tag === tagName);
-      const tagObj = match.find((t) => !t.format) ?? match[0];
+      const match = tags.filter((t2) => t2.tag === tagName);
+      const tagObj = match.find((t2) => !t2.format) ?? match[0];
       if (!tagObj)
         throw new Error(`Tag ${tagName} not found`);
       return tagObj;
     }
-    return tags.find((t) => t.identify?.(value) && !t.format);
+    return tags.find((t2) => t2.identify?.(value) && !t2.format);
   }
   function createNode(value, tagName, ctx) {
     if (isDocument(value))
@@ -5602,10 +5608,10 @@ ${indent}`);
     let res = _stringify(type);
     if (res === null) {
       const { defaultKeyType, defaultStringType } = ctx.options;
-      const t = implicitKey && defaultKeyType || defaultStringType;
-      res = _stringify(t);
+      const t2 = implicitKey && defaultKeyType || defaultStringType;
+      res = _stringify(t2);
       if (res === null)
-        throw new Error(`Unsupported default string type ${t}`);
+        throw new Error(`Unsupported default string type ${t2}`);
     }
     return res;
   }
@@ -5655,24 +5661,24 @@ ${indent}`);
   }
   function getTagObject(tags, item) {
     if (item.tag) {
-      const match = tags.filter((t) => t.tag === item.tag);
+      const match = tags.filter((t2) => t2.tag === item.tag);
       if (match.length > 0)
-        return match.find((t) => t.format === item.format) ?? match[0];
+        return match.find((t2) => t2.format === item.format) ?? match[0];
     }
     let tagObj = void 0;
     let obj;
     if (isScalar(item)) {
       obj = item.value;
-      let match = tags.filter((t) => t.identify?.(obj));
+      let match = tags.filter((t2) => t2.identify?.(obj));
       if (match.length > 1) {
-        const testMatch = match.filter((t) => t.test);
+        const testMatch = match.filter((t2) => t2.test);
         if (testMatch.length > 0)
           match = testMatch;
       }
-      tagObj = match.find((t) => t.format === item.format) ?? match.find((t) => !t.format);
+      tagObj = match.find((t2) => t2.format === item.format) ?? match.find((t2) => !t2.format);
     } else {
       obj = item;
-      tagObj = tags.find((t) => t.nodeClass && obj instanceof t.nodeClass);
+      tagObj = tags.find((t2) => t2.nodeClass && obj instanceof t2.nodeClass);
     }
     if (!tagObj) {
       const name = obj?.constructor?.name ?? (obj === null ? "null" : typeof obj);
@@ -8173,7 +8179,7 @@ ${pointer}
     if (!tagToken || !tagName || tagName === "!" || tagName === YAMLMap.tagName && expType === "map" || tagName === YAMLSeq.tagName && expType === "seq") {
       return resolveCollection(CN2, ctx, token, onError, tagName);
     }
-    let tag = ctx.schema.tags.find((t) => t.tag === tagName && t.collection === expType);
+    let tag = ctx.schema.tags.find((t2) => t2.tag === tagName && t2.collection === expType);
     if (!tag) {
       const kt = ctx.schema.knownTags[tagName];
       if (kt?.collection === expType) {
@@ -10711,9 +10717,9 @@ ${description}`),
     return entries.reduce((sum, skill) => sum + (Number(skill.descriptionTokens) || 0), 0);
   }
   function budgetInfo(tokens2) {
-    if (tokens2 > 2e3) return { key: "bad", label: "Alto" };
-    if (tokens2 > 1e3) return { key: "warn", label: "Cerca del l\xEDmite" };
-    return { key: "ok", label: "\xD3ptimo" };
+    if (tokens2 > 2e3) return { key: "bad", label: "Alto", labelKey: "budget.bad" };
+    if (tokens2 > 1e3) return { key: "warn", label: "Cerca del l\xEDmite", labelKey: "budget.warn" };
+    return { key: "ok", label: "\xD3ptimo", labelKey: "budget.ok" };
   }
   function selectedSkill(state2) {
     return state2.skills.find((skill) => skill.id === state2.selectedId) || null;
@@ -10938,11 +10944,12 @@ ${description}`),
       overwrite: Boolean(overwrite)
     });
   }
-  async function finalizeSkillMoveViaService(host2, { directory, sourcePath, bankPath, expectedChecksum }) {
+  async function finalizeSkillMoveViaService(host2, { directory, sourcePath, bankPath, id, expectedChecksum }) {
     return postService(host2, "/finalize-skill-move", {
       directory: directory || null,
       sourcePath,
       bankPath,
+      id: id || null,
       expectedChecksum: expectedChecksum || null
     });
   }
@@ -10956,14 +10963,23 @@ ${description}`),
   async function registerImportedSkill(host2, bankPath, result) {
     const catalogPath = `${bankPath}/catalog.json`;
     let text = '{\n  "skills": {}\n}\n';
+    let existed = false;
     try {
       const { content } = await host2.readFile(catalogPath);
       text = content;
+      existed = true;
     } catch (error) {
       if (error?.code !== "NOT_FOUND") throw error;
     }
-    const parsed = parse2(text, [], { allowTrailingComma: true, disallowComments: false });
-    const valid = parsed && typeof parsed === "object" && !Array.isArray(parsed);
+    const errors = [];
+    const parsed = parse2(text, errors, { allowTrailingComma: true, disallowComments: false });
+    const valid = !errors.length && parsed && typeof parsed === "object" && !Array.isArray(parsed);
+    if (existed && !valid) {
+      throw new Error("catalog.json existe pero no es un JSONC v\xE1lido; no se sobrescribi\xF3 el cat\xE1logo.");
+    }
+    if (valid && parsed.skills !== void 0 && (!parsed.skills || typeof parsed.skills !== "object" || Array.isArray(parsed.skills))) {
+      throw new Error("catalog.json tiene un campo \xABskills\xBB inv\xE1lido; no se sobrescribi\xF3 el cat\xE1logo.");
+    }
     const baseText = valid ? text : '{\n  "skills": {}\n}\n';
     const existingSkills = valid && parsed.skills && typeof parsed.skills === "object" && !Array.isArray(parsed.skills) ? parsed.skills : {};
     const existing = existingSkills[result.id] && typeof existingSkills[result.id] === "object" ? existingSkills[result.id] : {};
@@ -11036,30 +11052,971 @@ ${description}`),
     });
   }
 
+  // src/ui/i18n.js
+  var MESSAGES = {
+    es: {
+      "lang.aria": "Idioma",
+      "lang.auto": "Auto",
+      "lang.es": "Espa\xF1ol",
+      "lang.en": "English",
+      "project.none": "Sin proyecto abierto",
+      "common.confirm": "Confirmar",
+      "common.cancel": "Cancelar",
+      "common.retry": "Reintentar",
+      "common.undo": "Deshacer",
+      "common.active": "Activa",
+      "common.inactive": "Inactiva",
+      "common.loading": "Cargando\u2026",
+      "category.others": "otros",
+      "budget.ok": "\xD3ptimo",
+      "budget.warn": "Cerca del l\xEDmite",
+      "budget.bad": "Alto",
+      "time.never": "nunca",
+      "time.justNow": "hace un momento",
+      "time.minutesAgo": "hace {count} min",
+      "time.hoursAgo": "hace {count} h",
+      "time.daysAgo": "hace {count} d",
+      "topbar.refresh": "Recargar banco, proyecto y uso",
+      "help.title": "\xBFC\xF3mo funciona?",
+      "help.close": "Cerrar ayuda",
+      "help.active.title": "Activa",
+      "help.active.text": "OpenCode la anuncia al modelo; cuesta solo nombre + descripci\xF3n por sesi\xF3n y puede invocarse autom\xE1ticamente.",
+      "help.inactive.title": "Inactiva",
+      "help.inactive.text": "Se oculta al modelo con una regla <code>deny</code> para su ID: 0 tokens de sesi\xF3n.",
+      "help.invoke.title": "Invocar",
+      "help.invoke.text": "Lectura manual bajo demanda: coloca las instrucciones de la skill en el cuadro de chat sin enviarlas.",
+      "help.note": "La extensi\xF3n escribe reglas expl\xEDcitas por ID para las skills gestionadas en <code>.opencode/opencode.json(c)</code>; conserva el resto de la configuraci\xF3n y no toca skills externas sin permiso. Archivo actual:",
+      "bank.title": "Ruta del banco",
+      "bank.close": "Cerrar ruta del banco",
+      "bank.pathAria": "Ruta del banco de skills",
+      "bank.save": "Guardar ruta",
+      "bank.reload": "Recargar banco",
+      "bank.hint": "Rutas soportadas: <code>~/Documents/opencode-skills</code> o <code>~/opencode-skills</code>. Debe contener <code>skills/</code>, <code>packages.json</code> y <code>catalog.json</code>.",
+      "error.defaultTitle": "No se pudo completar la acci\xF3n",
+      "error.technical": "Detalle t\xE9cnico",
+      "projectNotice.title": "Sin proyecto abierto.",
+      "projectNotice.body": "Abre un proyecto en OpenChamber para activar skills y guardar la configuraci\xF3n. Puedes explorar el banco y el uso de todos los proyectos.",
+      "summary.aria": "Resumen de tokens",
+      "summary.of": "de",
+      "summary.active": "activas",
+      "budget.aria": "Presupuesto de tokens por sesi\xF3n",
+      "kpi.bankSummary": "Resumen del banco",
+      "kpi.active": "Skills activas",
+      "kpi.tokens": "Tokens por sesi\xF3n",
+      "kpi.savings": "Ahorro estimado",
+      "kpi.packages": "Paquetes",
+      "tabs.sections": "Secciones",
+      "tabs.views": "Vistas",
+      "tabs.skills": "Skills",
+      "tabs.packages": "Paquetes",
+      "tabs.project": "Proyecto",
+      "tabs.usage": "Uso",
+      "packages.title": "Paquetes",
+      "packages.hint": "Reemplazar cambia las skills del banco activas \xB7 A\xF1adir suma sin quitar.",
+      "list.aria": "Lista de skills",
+      "list.ariaBank": "Skills del banco",
+      "undo.title": "Restaura la activaci\xF3n y gesti\xF3n anteriores",
+      "bulk.aria": "Acciones masivas",
+      "bulk.menu": "Acciones masivas \u25BE",
+      "bulk.activateVisible": "Activar visibles",
+      "bulk.deactivateVisible": "Desactivar visibles",
+      "bulk.deactivateAll": "Desactivar todas las activas",
+      "search.placeholder": "Buscar por nombre, categor\xEDa o descripci\xF3n",
+      "filter.categoryAria": "Filtrar por categor\xEDa",
+      "sort.aria": "Ordenar skills",
+      "sort.name": "ID (A\u2013Z)",
+      "sort.tokens": "Tokens (mayor a menor)",
+      "sort.active": "Activadas primero",
+      "detail.aria": "Detalle de la skill",
+      "detail.backAria": "Volver al listado",
+      "detail.backTitle": "Volver",
+      "detail.title": "Detalle",
+      "confirm.title": "Confirmar",
+      "toast.closeAria": "Cerrar notificaci\xF3n",
+      "project.noneShort": "Sin proyecto abierto",
+      "settings.applied": {
+        one: "Configuraci\xF3n aplicada: {count} skill activa.",
+        other: "Configuraci\xF3n aplicada: {count} skills activas."
+      },
+      "error.saveConfig": "No se pudo guardar la configuraci\xF3n del proyecto. No se aplic\xF3 ning\xFAn cambio.",
+      "error.noProjectTitle": "Sin proyecto abierto",
+      "error.noProjectBody": "Abre un proyecto para activar skills.",
+      "bank.saved": "Ruta del banco guardada.",
+      "bank.missingSkills": "No existe la carpeta {path}/skills",
+      "error.loadTitle": "No se pudo cargar el banco o la configuraci\xF3n",
+      "history.imported": "Historial importado: {imported} eventos de {allowed} skills del banco.",
+      "history.allSkills": "todas las",
+      "history.noService": "El servicio local no est\xE1 aprobado o no est\xE1 disponible. Activa el permiso \xABEjecutar un servicio local\xBB en Settings \u2192 Extensions.",
+      "history.importFailed": "No se pudo importar el historial: {error}",
+      "usage.clearTitle": "\xBFBorrar el historial de uso?",
+      "usage.clearBody": "Se eliminar\xE1n los registros locales de uso, incluido el historial importado.\nNo afecta a tus skills ni a su configuraci\xF3n.",
+      "usage.clearConfirm": "Borrar historial",
+      "usage.cleared": "Historial de uso borrado.",
+      "usage.clearErrorTitle": "No se pudo borrar el historial de uso",
+      "visible.alreadyActive": "Todas las skills visibles ya est\xE1n activas.",
+      "visible.alreadyInactive": "Todas las skills visibles ya est\xE1n inactivas.",
+      "visible.activated": {
+        one: "{count} skill visible activada.",
+        other: "{count} skills visibles activadas."
+      },
+      "visible.deactivated": {
+        one: "{count} skill visible desactivada.",
+        other: "{count} skills visibles desactivadas."
+      },
+      "allDeactivate.title": "\xBFDesactivar todas las skills activas?",
+      "allDeactivate.body": {
+        one: "Se desactivar\xE1 {count} skill (incluidas las externas gestionadas).\nCoste actual: {tokens} tok/sesi\xF3n.",
+        other: "Se desactivar\xE1n {count} skills (incluidas las externas gestionadas).\nCoste actual: {tokens} tok/sesi\xF3n."
+      },
+      "allDeactivate.confirm": "Desactivar todas",
+      "allDeactivate.success": "Todas las skills quedaron inactivas.",
+      "undo.success": "Cambios deshechos.",
+      "pkg.alreadyComplete": "El paquete \xAB{name}\xBB ya est\xE1 activo completo.",
+      "pkg.replace.title": "\xBFReemplazar las skills activas del banco por \xAB{name}\xBB?",
+      "pkg.replace.body": ({ removed, added, tokens: tokens2, before, delta, absDelta }) => `Se desactivar\xE1${removed === 1 ? "" : "n"} ${removed} skill${removed === 1 ? "" : "s"} del banco y se activar\xE1${added === 1 ? "" : "n"} ${added}.
+Coste estimado: ${tokens2} tok/sesi\xF3n (antes ${before}; ${delta >= 0 ? "+" : "\u2212"}${absDelta}).
+Las skills externas gestionadas no se modifican.`,
+      "pkg.replace.confirm": "Reemplazar",
+      "pkg.applied": "Paquete \xAB{name}\xBB aplicado.",
+      "pkg.added": "Paquete \xAB{name}\xBB sumado.",
+      "external.permitToast": "Gesti\xF3n permitida para \xAB{id}\xBB. Queda inactiva (0 tokens); act\xEDvala con el switch.",
+      "external.revoke.title": "\xBFDejar de gestionar \xAB{id}\xBB?",
+      "external.revoke.body": "Se quitar\xE1n sus reglas allow/deny y dejar\xE1 de estar activa desde Skills Bank. La skill volver\xE1 a quedar disponible por defecto fuera del control del banco.\nNo se borra ning\xFAn archivo de la skill.",
+      "external.revoke.confirm": "Dejar de gestionar",
+      "external.revoke.success": "\xAB{id}\xBB ya no es gestionada por Skills Bank.",
+      "invoke.noProject": "Abre un proyecto y una sesi\xF3n para invocar una skill.",
+      "invoke.header": '[Skill "{id}" invocada bajo demanda desde el banco personal]\nDirectorio base de esta skill: {dir}\nUsa ese directorio como base para cualquier archivo relativo referenciado por la skill.\n\n',
+      "invoke.tooLong": "Lee y aplica las instrucciones completas de la skill desde:\n{file}\n\nResumen/descripci\xF3n: {description}",
+      "invoke.toast": "Invocaci\xF3n de \xAB{id}\xBB colocada en el chat. Pulsa enviar para aplicarla.",
+      "invoke.errorTitle": "No se pudo invocar la skill",
+      "copy.idSuccess": "ID copiado: {id}",
+      "copy.idError": "No se pudo copiar: {error}",
+      "usage.skillMissing": "\xAB{id}\xBB ya no est\xE1 en el banco actual.",
+      "report.title": "Skills Bank \u2014 Informe de uso",
+      "report.period": "Periodo: \xFAltimos {days} d\xEDas",
+      "report.scope": "Alcance: {scope}",
+      "report.filter": "Filtro: {filter}",
+      "report.none": "ninguno",
+      "report.invocations": "Invocaciones: {total} ({auto} auto \xB7 {manual} manual)",
+      "report.tokens": "Tokens estimados por uso: {tokens}",
+      "report.ranking": "Ranking de uso:",
+      "report.empty": "  (sin registros en el periodo)",
+      "report.line": ({ index, id, total, auto, manual, tokens: tokens2, last }) => `${index}. ${id} \u2014 ${total} uso${total === 1 ? "" : "s"} (${auto} auto, ${manual} manual) \xB7 ${tokens2} tok est. \xB7 \xFAltima ${last}`,
+      "report.more": "\u2026 y {count} skills m\xE1s.",
+      "report.copied": "Informe de uso copiado al portapapeles.",
+      "report.copyError": "No se pudo copiar el informe: {error}",
+      "scope.project": "Proyecto actual",
+      "scope.all": "Todos los proyectos",
+      "import.title": "Importar skill al banco",
+      "import.desc": "Copia la carpeta completa de la skill (SKILL.md, referencias, scripts, assets y licencias) al banco y la registra en <code>catalog.json</code>. El original no se toca si eliges \u201CSolo copiar\u201D.",
+      "import.sourceLabel": "Ruta de la skill (carpeta o <code>SKILL.md</code>)",
+      "import.sourcePlaceholder": ".opencode/skills/mi-skill o C:\\ruta\\mi-skill",
+      "import.idLabel": 'ID en el banco <span class="muted">(opcional)</span>',
+      "import.idPlaceholder": "se detecta del nombre de la carpeta",
+      "import.modeLabel": "Modo de importaci\xF3n",
+      "import.modeCopy": "Solo copiar (recomendado)",
+      "import.modeMove": "Mover y quitar del proyecto",
+      "import.cancel": "Cancelar",
+      "import.review": "Revisar",
+      "import.reviewing": "Revisando\u2026",
+      "import.confirm": "Importar al banco",
+      "import.importing": "Importando\u2026",
+      "import.sourceRequired": "Indica la ruta de la carpeta de la skill o de su SKILL.md.",
+      "import.relativeNeedsProject": "Sin proyecto abierto indica una ruta absoluta o que empiece por ~/ (no se pueden resolver rutas relativas).",
+      "import.moveUnavailable": "No se puede mover esta skill; usa Solo copiar.",
+      "import.moveReasonLink": "El origen es o pasa por un enlace/junction; solo se permite copiar.",
+      "import.moveReasonRoot": "No se puede mover una ra\xEDz de disco.",
+      "import.moveReasonUnverified": "No se pudo verificar la ruta real del origen; usa Solo copiar.",
+      "import.confirmOrigin": "Origen: {value}",
+      "import.confirmTarget": "Destino: {value}",
+      "import.confirmMode": "Modo: {value}",
+      "import.modeCopyLong": "Solo copiar (el origen se conserva)",
+      "import.modeMoveLong": "Mover y quitar el origen tras verificar la copia",
+      "import.confirmContent": {
+        one: "Contenido: {count} archivo \xB7 {size}",
+        other: "Contenido: {count} archivos \xB7 {size}"
+      },
+      "import.confirmLicense": "Licencia detectada: {value}",
+      "import.existingBackup": "Ya existe una skill con ese ID: se guardar\xE1 un backup en .backups antes de reemplazarla.",
+      "import.outsideProject": "El origen est\xE1 fuera del proyecto actual: la carpeta original se eliminar\xE1 tras verificar la copia.",
+      "import.replaceTitle": "\xBFReemplazar \xAB{id}\xBB en el banco?",
+      "import.importTitle": "\xBFImportar \xAB{id}\xBB al banco?",
+      "import.actionReplace": "Reemplazar",
+      "import.actionMove": "Mover al banco",
+      "import.actionImport": "Importar al banco",
+      "import.conflictTitle": "\xBFReemplazar \xAB{id}\xBB?",
+      "import.conflictBody": "Ya existe una skill \xAB{id}\xBB en el banco.\nSe guardar\xE1 una copia de seguridad en .backups antes de reemplazarla y no se puede deshacer desde el panel.",
+      "import.failed": "No se pudo importar la skill al banco.",
+      "import.rollbackReason": "No se pudo quitar el origen.",
+      "import.catalogRollback": "No se pudo registrar la skill en catalog.json; se revirti\xF3 la copia en el banco: {error}",
+      "import.moveWarning": " La skill qued\xF3 en el banco, pero no se pudo quitar el origen: {error}",
+      "import.successCopied": "Skill \xAB{id}\xBB copiada al banco{backup}.",
+      "import.successMoved": "Skill \xAB{id}\xBB movida al banco{backup}.",
+      "import.backupSuffix": " (con backup de la versi\xF3n anterior)",
+      "import.successWarning": "Skill \xAB{id}\xBB copiada al banco.{warning}",
+      "import.previewId": "ID destino",
+      "import.previewOrigin": "Origen",
+      "import.previewTarget": "Destino",
+      "import.previewContent": "Contenido",
+      "import.previewLicense": "Licencia",
+      "import.previewDescription": "Descripci\xF3n",
+      "import.previewCost": "Coste estimado",
+      "import.previewConflict": "Conflicto",
+      "import.previewConflictText": "Ya existe una skill con ese ID; se pedir\xE1 confirmaci\xF3n para reemplazarla con backup.",
+      "import.previewMove": "Mover y quitar",
+      "import.previewMoveOutside": "Disponible: el origen est\xE1 fuera del proyecto y se eliminar\xE1 la carpeta original tras verificar la copia.",
+      "import.previewMoveInside": "Disponible: se copiar\xE1 y se eliminar\xE1 la carpeta original del proyecto tras verificar la copia.",
+      "import.previewMoveUnavailable": "No disponible: {reason}",
+      "import.filesCount": {
+        one: "{count} archivo \xB7 {size}",
+        other: "{count} archivos \xB7 {size}"
+      },
+      "import.previewFiles": "Archivos: {files}{more}",
+      "loading.bank": "Cargando banco\u2026",
+      "loading.short": "Cargando\u2026",
+      "kpi.activeOf": "{active} de {total}",
+      "kpi.inProject": "en este proyecto",
+      "kpi.inProjectExternal": {
+        one: "en este proyecto \xB7 {count} externa gestionada",
+        other: "en este proyecto \xB7 {count} externas gestionadas"
+      },
+      "kpi.noProject": "sin proyecto abierto",
+      "kpi.tokensTarget": "Objetivo: \u22641.000 tok/sesi\xF3n (m\xE1x. 2.000)",
+      "meter.ariaValue": "{tokens} de {budget} tok/sesi\xF3n ({label})",
+      "kpi.savingsSub": {
+        one: "frente a {total} del banco \xB7 {count} inactiva",
+        other: "frente a {total} del banco \xB7 {count} inactivas"
+      },
+      "kpi.packagesSub": "{inUse} de {total} con skills activas",
+      "compact.tokens": "{tokens} tok/sesi\xF3n",
+      "compact.savings": "ahorro estimado {savings} \xB7 frente a {total}",
+      "bankBtnTitle": "Ruta del banco: {path}",
+      "filters.all": "Todas {count}",
+      "filters.active": "Activas {count}",
+      "filters.inactive": "Inactivas {count}",
+      "category.all": "Todas las categor\xEDas",
+      "controls.activateVisible": "Activar visibles ({count})",
+      "controls.deactivateVisible": "Desactivar visibles ({count})",
+      "controls.deactivateAll": "Desactivar todas las activas ({count})",
+      "pkg.appliedStatus": "Aplicado",
+      "pkg.noValidStatus": "Sin skills v\xE1lidas",
+      "pkg.noValidDesc": "Este paquete no contiene IDs presentes en el banco.",
+      "pkg.noDescription": "Sin descripci\xF3n.",
+      "pkg.coverageAria": "Cobertura de {name}",
+      "pkg.replace": "Reemplazar",
+      "pkg.replaceTitle": "Este paquete ya est\xE1 activo completo",
+      "pkg.replaceUnavailable": "Sin skills v\xE1lidas",
+      "pkg.replaceHint": "Reemplaza las skills del banco activas por las de este paquete",
+      "pkg.add": "A\xF1adir",
+      "pkg.addHint": "Suma las skills de este paquete a las activas",
+      "pkg.none": "Sin packages.json en el banco.",
+      "list.countSame": "{total} skills",
+      "list.countFiltered": "{filtered} de {total} skills",
+      "list.noResults": "Sin resultados",
+      "list.noResultsFor": " para \xAB{query}\xBB",
+      "list.noMatches": "Ninguna skill coincide{forQuery} con los filtros actuales.",
+      "list.clearFilters": "Limpiar b\xFAsqueda y filtros",
+      "list.emptyTitle": "Este banco a\xFAn no tiene skills",
+      "list.emptyText": "Revisa que la ruta contenga skills/, packages.json y catalog.json.",
+      "list.reviewBank": "Revisar ruta del banco",
+      "badge.noDescription": "sin descripci\xF3n",
+      "badge.checkFrontmatter": "Revisa el frontmatter de esta skill",
+      "list.noDescription": "(sin descripci\xF3n)",
+      "switch.activateAria": "Activar {id}",
+      "switch.deactivateAria": "Desactivar {id}",
+      "switch.activeTitle": "Activa: visible para el modelo",
+      "switch.inactiveTitle": "Inactiva: oculta al modelo (0 tokens)",
+      "detail.select": "Selecciona una skill para ver su detalle y su SKILL.md.",
+      "detail.cost": "{desc}/sesi\xF3n \xB7 cuerpo {body}",
+      "detail.costTitle": "Coste estimado de nombre + descripci\xF3n por sesi\xF3n y del cuerpo al invocarla",
+      "detail.missingDescription": "Esta skill no tiene descripci\xF3n en el frontmatter; no se anunciar\xE1 correctamente al modelo.",
+      "detail.longDescription": "La descripci\xF3n supera 1024 caracteres; OpenCode podr\xEDa omitirla o fallar al cargarla.",
+      "detail.usage": {
+        one: "1 invocaci\xF3n \xB7 {last}",
+        other: "{count} invocaciones \xB7 {last}"
+      },
+      "detail.noUsage": "Sin registros de uso",
+      "detail.category": "Categor\xEDa",
+      "detail.license": "Licencia",
+      "detail.origin": "Origen",
+      "detail.tip": "Tip",
+      "detail.path": "Ruta",
+      "detail.invoking": "Invocando\u2026",
+      "detail.invoke": "Invocar en el chat",
+      "detail.invokeTitle": "Coloca las instrucciones de esta skill en el cuadro de chat sin enviarlas",
+      "detail.copyId": "Copiar ID",
+      "detail.hintActive": "Activa: el modelo puede cargarla sola (~{tokens} tok/sesi\xF3n). \xABInvocar\xBB la carga manualmente en el chat.",
+      "detail.hintInactive": "Inactiva: 0 tokens y oculta al modelo. \xABInvocar\xBB coloca sus instrucciones en el cuadro de chat sin enviarlas.",
+      "detail.preview": "Vista previa \xB7 SKILL.md",
+      "detail.loadingPreview": "Cargando SKILL.md...",
+      "project.importFromPath": "Importar desde ruta\u2026",
+      "project.importFromPathTitle": "Copia o mueve una skill al banco desde una carpeta o SKILL.md",
+      "project.noProject": "Abre un proyecto para detectar sus skills y cruzarlas con el banco.",
+      "project.externalBanner": {
+        one: "{count} skill del proyecto fuera de tu banco",
+        other: "{count} skills del proyecto fuera de tu banco"
+      },
+      "project.allAuthorized": "Todas las skills externas detectadas est\xE1n autorizadas",
+      "project.externalManageBody": "Puedes autorizar a Skills Bank para gestionar su visibilidad y consumo. Al permitirlo quedan inactivas (0 tokens) hasta que las actives con su switch. Gestionar solo a\xF1ade/quita reglas de permiso; no modifica archivos.",
+      "project.externalManagedBody": "Cada skill gestionada se controla con su switch; las no gestionadas no se tocan.",
+      "project.matchedBanner": {
+        one: "{count} skill del proyecto ya est\xE1 en tu banco",
+        other: "{count} skills del proyecto ya est\xE1n en tu banco"
+      },
+      "project.matchedBody": "Se detectaron en las fuentes del proyecto y est\xE1n cubiertas por Skills Bank. Su estado Activa/Inactiva se controla desde Skills o desde el detalle.",
+      "project.noneTitle": "Sin skills del proyecto detectadas",
+      "project.noneBody": "Se revisaron .opencode/skills, .claude/skills, .agents/skills y las rutas locales configuradas.",
+      "project.externalSection": "Skills del proyecto fuera del banco ({count})",
+      "project.managed": "Gestionada",
+      "project.unmanaged": "Sin gestionar",
+      "project.tokenPerSession": "{tokens} tok/sesi\xF3n",
+      "project.sourceMeta": "{path} \xB7 {tokens} tok de cuerpo",
+      "project.saveToBank": "Guardar en el banco",
+      "project.saveToBankTitle": "Copia esta skill al banco personal y reg\xEDstrala en catalog.json",
+      "project.revoke": "Dejar de gestionar",
+      "project.revokeTitle": "Quita las reglas de permiso de esta skill y olvida el consentimiento",
+      "project.untouchedNote": "No se toca hasta que lo permitas. Quedar\xE1 inactiva (0 tokens) al gestionarla.",
+      "project.permit": "Permitir gesti\xF3n",
+      "project.permitTitle": "Permite a Skills Bank gestionar {id}; no se activar\xE1 autom\xE1ticamente",
+      "project.matchedSection": "Tambi\xE9n en tu banco ({count}) \xB7 mostrar/ocultar",
+      "project.matchedNote": "Estas skills existen en el proyecto y en el banco; las reglas de Skills Bank controlan su ID desde el banco.",
+      "project.inBank": "En banco",
+      "project.unreadableSection": "Fuentes no legibles ({count})",
+      "project.reasonUnreadable": "sin acceso o ruta no encontrada",
+      "usage.periodAria": "Periodo de uso",
+      "usage.lastDays": "\xDAltimos {days} d\xEDas",
+      "usage.scopeAria": "Alcance de uso",
+      "usage.import": "Importar historial",
+      "usage.importTitle": "Lee la base local de OpenCode e importa las llamadas hist\xF3ricas a skills del banco",
+      "usage.clear": "Borrar historial",
+      "usage.clearTitleAttr": "Elimina el historial local de uso (no afecta a las skills)",
+      "usage.copy": "Copiar informe",
+      "usage.copyTitle": "Copia un resumen en texto del uso del periodo y filtro actuales",
+      "usage.filterActive": "Filtro activo: {label}",
+      "usage.removeFilter": "Quitar filtro",
+      "usage.errors": "No se pudo leer parte del historial local: {errors}",
+      "usage.dayFilter": "D\xEDa {day}",
+      "day.0": "Lun",
+      "day.1": "Mar",
+      "day.2": "Mi\xE9",
+      "day.3": "Jue",
+      "day.4": "Vie",
+      "day.5": "S\xE1b",
+      "day.6": "Dom",
+      "usage.cardInvocations": "Invocaciones",
+      "usage.cardTopSkill": "Skill m\xE1s usada",
+      "usage.cardUnused": "Activas sin uso",
+      "usage.cardTopSub": {
+        one: "{count} uso \xB7 {tokens} tok est.",
+        other: "{count} usos \xB7 {tokens} tok est."
+      },
+      "usage.cardNoRecords": "sin registros en el periodo",
+      "usage.cardUnusedSave": "ahorrar\xEDas {tokens}/sesi\xF3n",
+      "usage.cardUnusedNone": "sin skills activas sin uso",
+      "usage.noLoadsFiltered": "Sin invocaciones en {label}",
+      "usage.noLoadsFilteredHint": "Prueba con otra celda o d\xEDa, o quita el filtro para ver todo el periodo.",
+      "usage.noLoadsTitle": "A\xFAn no hay invocaciones en este periodo",
+      "usage.step1": "Invoca una skill desde su detalle para registrarla siempre.",
+      "usage.step2": "Instala el plugin (permiso \xABA\xF1adir un plugin a OpenCode\xBB) para registrar cargas autom\xE1ticas.",
+      "usage.step3": "Importa el historial anterior si ya usabas skills.",
+      "usage.suggestions": "Sugerencias",
+      "usage.unusedInsightTitle": {
+        one: "{count} skill activa sin uso en {days} d\xEDas: ",
+        other: "{count} skills activas sin uso en {days} d\xEDas: "
+      },
+      "usage.unusedInsightBody": {
+        one: "Podr\xEDas desactivarla para ahorrar ~{tokens} tokens/sesi\xF3n.",
+        other: "Podr\xEDas desactivarlas para ahorrar ~{tokens} tokens/sesi\xF3n."
+      },
+      "usage.deactivateUnused": "Desactivar sin uso",
+      "usage.deactivateUnusedTitle": "\xBFDesactivar las skills activas sin uso?",
+      "usage.deactivateUnusedBody": {
+        one: "Se desactivar\xE1 {count} skill activa sin uso: {ids}.\nAhorro estimado: {tokens} tok/sesi\xF3n.",
+        other: "Se desactivar\xE1n {count} skills activas sin uso: {ids}.\nAhorro estimado: {tokens} tok/sesi\xF3n."
+      },
+      "usage.deactivateUnusedConfirm": "Desactivar",
+      "usage.deactivatedUnused": {
+        one: "Desactivada {count} skill sin uso.",
+        other: "Desactivadas {count} skills sin uso."
+      },
+      "usage.manualInsightTitle": "Uso manual en skills inactivas: ",
+      "usage.manualInsightBody": "Podr\xEDas activarlas si las usas con frecuencia.",
+      "usage.activateThese": "Activar estas",
+      "usage.activatedManual": {
+        one: "Activada {count} skill con uso manual.",
+        other: "Activadas {count} skills con uso manual."
+      },
+      "usage.rankingTitle": "Ranking de uso",
+      "usage.rankingHint": "Toca una skill para abrir su detalle.",
+      "usage.openDetailTitle": "Abrir detalle de {id}",
+      "usage.rankMeta": {
+        one: "{count} uso \xB7 {tokens} tok \xB7 {last}",
+        other: "{count} usos \xB7 {tokens} tok \xB7 {last}"
+      },
+      "usage.moreRanking": "Mostrando {shown} de {total} skills usadas.",
+      "usage.heatTitle": "\xBFEn qu\xE9 momentos? (hora local)",
+      "usage.heatSummary": {
+        one: "Mayor actividad: {day} {hour}:00 \xB7 {count} uso",
+        other: "Mayor actividad: {day} {hour}:00 \xB7 {count} usos"
+      },
+      "usage.noActivity": "Sin actividad en el periodo",
+      "usage.heatHint": "Toca una celda para filtrar el uso por d\xEDa y hora.",
+      "usage.heatAria": "Mapa de calor de uso por d\xEDa y hora. {summary}",
+      "usage.cellTitle": {
+        one: "{slot} \xB7 {count} uso",
+        other: "{slot} \xB7 {count} usos"
+      },
+      "usage.cellAria": {
+        one: "{slot}: {count} uso. Toca para filtrar.",
+        other: "{slot}: {count} usos. Toca para filtrar."
+      },
+      "usage.less": "Menos ",
+      "usage.more": " M\xE1s",
+      "usage.trendTitleLong": "Tendencia \xB7 \xFAltimos {shown} d\xEDas (del periodo de {days})",
+      "usage.trendTitle": "Tendencia \xB7 \xFAltimos {days} d\xEDas",
+      "usage.trendHint": "Toca un d\xEDa para filtrar el uso por fecha.",
+      "usage.trendColTitle": {
+        one: "{day} \xB7 {count} uso",
+        other: "{day} \xB7 {count} usos"
+      },
+      "usage.trendColAria": {
+        one: "{day}: {count} uso. Toca para filtrar por d\xEDa.",
+        other: "{day}: {count} usos. Toca para filtrar por d\xEDa."
+      },
+      "usage.trendPeak": {
+        one: "Pico: {day} ({count} uso) \xB7 Total: {total}",
+        other: "Pico: {day} ({count} usos) \xB7 Total: {total}"
+      },
+      "usage.trendNone": "Sin uso en el periodo.",
+      "usage.privacyTitle": "Privacidad y retenci\xF3n",
+      "usage.privacyBody": "Historial local en ~/.opencode-skills-bank/usage: solo IDs de skill, hora, proyecto, sesi\xF3n y origen; nunca prompts ni contenido. Retenci\xF3n de eventos nuevos: 90 d\xEDas; el historial importado se conserva. El historial anterior se importa con \xABImportar historial\xBB."
+    },
+    en: {
+      "lang.aria": "Language",
+      "lang.auto": "Auto",
+      "lang.es": "Espa\xF1ol",
+      "lang.en": "English",
+      "project.none": "No project open",
+      "common.confirm": "Confirm",
+      "common.cancel": "Cancel",
+      "common.retry": "Retry",
+      "common.undo": "Undo",
+      "common.active": "Active",
+      "common.inactive": "Inactive",
+      "common.loading": "Loading\u2026",
+      "category.others": "others",
+      "budget.ok": "Optimal",
+      "budget.warn": "Near limit",
+      "budget.bad": "High",
+      "time.never": "never",
+      "time.justNow": "just now",
+      "time.minutesAgo": "{count} min ago",
+      "time.hoursAgo": "{count} h ago",
+      "time.daysAgo": "{count} d ago",
+      "topbar.refresh": "Reload bank, project and usage",
+      "help.title": "How does it work?",
+      "help.close": "Close help",
+      "help.active.title": "Active",
+      "help.active.text": "OpenCode advertises it to the model; it costs only name + description per session and can be invoked automatically.",
+      "help.inactive.title": "Inactive",
+      "help.inactive.text": "Hidden from the model with a <code>deny</code> rule for its ID: 0 session tokens.",
+      "help.invoke.title": "Invoke",
+      "help.invoke.text": "Manual on-demand read: puts the skill instructions into the chat box without sending them.",
+      "help.note": "The extension writes explicit per-ID rules for managed skills in <code>.opencode/opencode.json(c)</code>; it keeps the rest of the configuration and never touches external skills without permission. Current file:",
+      "bank.title": "Bank path",
+      "bank.close": "Close bank path",
+      "bank.pathAria": "Skills bank path",
+      "bank.save": "Save path",
+      "bank.reload": "Reload bank",
+      "bank.hint": "Supported paths: <code>~/Documents/opencode-skills</code> or <code>~/opencode-skills</code>. It must contain <code>skills/</code>, <code>packages.json</code> and <code>catalog.json</code>.",
+      "error.defaultTitle": "Could not complete the action",
+      "error.technical": "Technical details",
+      "projectNotice.title": "No project open.",
+      "projectNotice.body": "Open a project in OpenChamber to activate skills and save configuration. You can still browse the bank and usage across all projects.",
+      "summary.aria": "Token summary",
+      "summary.of": "of",
+      "summary.active": "active",
+      "budget.aria": "Token budget per session",
+      "kpi.bankSummary": "Bank summary",
+      "kpi.active": "Active skills",
+      "kpi.tokens": "Tokens per session",
+      "kpi.savings": "Estimated savings",
+      "kpi.packages": "Packages",
+      "tabs.sections": "Sections",
+      "tabs.views": "Views",
+      "tabs.skills": "Skills",
+      "tabs.packages": "Packages",
+      "tabs.project": "Project",
+      "tabs.usage": "Usage",
+      "packages.title": "Packages",
+      "packages.hint": "Replace swaps the active bank skills \xB7 Add includes them without removing any.",
+      "list.aria": "Skills list",
+      "list.ariaBank": "Bank skills",
+      "undo.title": "Restores the previous activation and management state",
+      "bulk.aria": "Bulk actions",
+      "bulk.menu": "Bulk actions \u25BE",
+      "bulk.activateVisible": "Activate visible",
+      "bulk.deactivateVisible": "Deactivate visible",
+      "bulk.deactivateAll": "Deactivate all active",
+      "search.placeholder": "Search by name, category or description",
+      "filter.categoryAria": "Filter by category",
+      "sort.aria": "Sort skills",
+      "sort.name": "ID (A\u2013Z)",
+      "sort.tokens": "Tokens (high to low)",
+      "sort.active": "Active first",
+      "detail.aria": "Skill details",
+      "detail.backAria": "Back to list",
+      "detail.backTitle": "Back",
+      "detail.title": "Details",
+      "confirm.title": "Confirm",
+      "toast.closeAria": "Dismiss notification",
+      "project.noneShort": "No project open",
+      "settings.applied": {
+        one: "Settings applied: {count} active skill.",
+        other: "Settings applied: {count} active skills."
+      },
+      "error.saveConfig": "Could not save the project configuration. No changes were applied.",
+      "error.noProjectTitle": "No project open",
+      "error.noProjectBody": "Open a project to activate skills.",
+      "bank.saved": "Bank path saved.",
+      "bank.missingSkills": "Folder {path}/skills does not exist",
+      "error.loadTitle": "Could not load the bank or configuration",
+      "history.imported": "History imported: {imported} events from {allowed} bank skills.",
+      "history.allSkills": "all",
+      "history.noService": "The local service is not approved or unavailable. Enable the \u201CRun a local service\u201D permission in Settings \u2192 Extensions.",
+      "history.importFailed": "Could not import history: {error}",
+      "usage.clearTitle": "Clear usage history?",
+      "usage.clearBody": "Local usage records will be deleted, including imported history.\nYour skills and their configuration are not affected.",
+      "usage.clearConfirm": "Clear history",
+      "usage.cleared": "Usage history cleared.",
+      "usage.clearErrorTitle": "Could not clear usage history",
+      "visible.alreadyActive": "All visible skills are already active.",
+      "visible.alreadyInactive": "All visible skills are already inactive.",
+      "visible.activated": {
+        one: "{count} visible skill activated.",
+        other: "{count} visible skills activated."
+      },
+      "visible.deactivated": {
+        one: "{count} visible skill deactivated.",
+        other: "{count} visible skills deactivated."
+      },
+      "allDeactivate.title": "Deactivate all active skills?",
+      "allDeactivate.body": {
+        one: "{count} skill will be deactivated (including managed external skills).\nCurrent cost: {tokens} tok/session.",
+        other: "{count} skills will be deactivated (including managed external skills).\nCurrent cost: {tokens} tok/session."
+      },
+      "allDeactivate.confirm": "Deactivate all",
+      "allDeactivate.success": "All skills are now inactive.",
+      "undo.success": "Changes undone.",
+      "pkg.alreadyComplete": "Package \u201C{name}\u201D is already fully active.",
+      "pkg.replace.title": "Replace active bank skills with \u201C{name}\u201D?",
+      "pkg.replace.body": ({ removed, added, tokens: tokens2, before, delta, absDelta }) => `${removed} bank skill${removed === 1 ? "" : "s"} will be deactivated and ${added} activated.
+Estimated cost: ${tokens2} tok/session (before ${before}; ${delta >= 0 ? "+" : "\u2212"}${absDelta}).
+Managed external skills are not modified.`,
+      "pkg.replace.confirm": "Replace",
+      "pkg.applied": "Package \u201C{name}\u201D applied.",
+      "pkg.added": "Package \u201C{name}\u201D added.",
+      "external.permitToast": "Management allowed for \u201C{id}\u201D. It stays inactive (0 tokens); turn it on with its switch.",
+      "external.revoke.title": "Stop managing \u201C{id}\u201D?",
+      "external.revoke.body": "Its allow/deny rules will be removed and it will no longer be active from Skills Bank. The skill will be available by default again, outside the bank's control.\nNo skill files are deleted.",
+      "external.revoke.confirm": "Stop managing",
+      "external.revoke.success": "\u201C{id}\u201D is no longer managed by Skills Bank.",
+      "invoke.noProject": "Open a project and a session to invoke a skill.",
+      "invoke.header": '[Skill "{id}" invoked on demand from the personal bank]\nBase directory for this skill: {dir}\nUse that directory as the base for any relative file referenced by the skill.\n\n',
+      "invoke.tooLong": "Read and apply the full skill instructions from:\n{file}\n\nSummary/description: {description}",
+      "invoke.toast": "\u201C{id}\u201D invocation placed in the chat. Press send to apply it.",
+      "invoke.errorTitle": "Could not invoke the skill",
+      "copy.idSuccess": "ID copied: {id}",
+      "copy.idError": "Could not copy: {error}",
+      "usage.skillMissing": "\u201C{id}\u201D is no longer in the current bank.",
+      "report.title": "Skills Bank \u2014 Usage report",
+      "report.period": "Period: last {days} days",
+      "report.scope": "Scope: {scope}",
+      "report.filter": "Filter: {filter}",
+      "report.none": "none",
+      "report.invocations": "Invocations: {total} ({auto} auto \xB7 {manual} manual)",
+      "report.tokens": "Estimated tokens per use: {tokens}",
+      "report.ranking": "Usage ranking:",
+      "report.empty": "  (no records in the period)",
+      "report.line": ({ index, id, total, auto, manual, tokens: tokens2, last }) => `${index}. ${id} \u2014 ${total} use${total === 1 ? "" : "s"} (${auto} auto, ${manual} manual) \xB7 ${tokens2} est. tok \xB7 last ${last}`,
+      "report.more": "\u2026 and {count} more skills.",
+      "report.copied": "Usage report copied to clipboard.",
+      "report.copyError": "Could not copy the report: {error}",
+      "scope.project": "Current project",
+      "scope.all": "All projects",
+      "import.title": "Import skill to bank",
+      "import.desc": "Copies the full skill folder (SKILL.md, references, scripts, assets and licenses) to the bank and registers it in <code>catalog.json</code>. The original is untouched if you choose \u201CCopy only\u201D.",
+      "import.sourceLabel": "Skill path (folder or <code>SKILL.md</code>)",
+      "import.sourcePlaceholder": ".opencode/skills/my-skill or C:\\path\\my-skill",
+      "import.idLabel": 'Bank ID <span class="muted">(optional)</span>',
+      "import.idPlaceholder": "detected from the folder name",
+      "import.modeLabel": "Import mode",
+      "import.modeCopy": "Copy only (recommended)",
+      "import.modeMove": "Move and remove from project",
+      "import.cancel": "Cancel",
+      "import.review": "Review",
+      "import.reviewing": "Checking\u2026",
+      "import.confirm": "Import to bank",
+      "import.importing": "Importing\u2026",
+      "import.sourceRequired": "Enter the path to the skill folder or its SKILL.md.",
+      "import.relativeNeedsProject": "With no project open, enter an absolute path or one starting with ~/ (relative paths cannot be resolved).",
+      "import.moveUnavailable": "This skill cannot be moved; use Copy only.",
+      "import.moveReasonLink": "The source is or goes through a link/junction; only copying is allowed.",
+      "import.moveReasonRoot": "A drive root cannot be moved.",
+      "import.moveReasonUnverified": "Could not verify the source's real path; use Copy only.",
+      "import.confirmOrigin": "Source: {value}",
+      "import.confirmTarget": "Target: {value}",
+      "import.confirmMode": "Mode: {value}",
+      "import.modeCopyLong": "Copy only (the source is kept)",
+      "import.modeMoveLong": "Move and remove the source after verifying the copy",
+      "import.confirmContent": {
+        one: "Content: {count} file \xB7 {size}",
+        other: "Content: {count} files \xB7 {size}"
+      },
+      "import.confirmLicense": "Detected license: {value}",
+      "import.existingBackup": "A skill with that ID already exists: a backup will be saved in .backups before replacing it.",
+      "import.outsideProject": "The source is outside the current project: the original folder will be removed after verifying the copy.",
+      "import.replaceTitle": "Replace \u201C{id}\u201D in the bank?",
+      "import.importTitle": "Import \u201C{id}\u201D to the bank?",
+      "import.actionReplace": "Replace",
+      "import.actionMove": "Move to bank",
+      "import.actionImport": "Import to bank",
+      "import.conflictTitle": "Replace \u201C{id}\u201D?",
+      "import.conflictBody": "A skill \u201C{id}\u201D already exists in the bank.\nA backup will be saved in .backups before replacing it and it cannot be undone from the panel.",
+      "import.failed": "Could not import the skill to the bank.",
+      "import.rollbackReason": "Could not remove the source.",
+      "import.catalogRollback": "Could not register the skill in catalog.json; the bank copy was rolled back: {error}",
+      "import.moveWarning": " The skill is in the bank, but the source could not be removed: {error}",
+      "import.successCopied": "Skill \u201C{id}\u201D copied to the bank{backup}.",
+      "import.successMoved": "Skill \u201C{id}\u201D moved to the bank{backup}.",
+      "import.backupSuffix": " (with a backup of the previous version)",
+      "import.successWarning": "Skill \u201C{id}\u201D copied to the bank.{warning}",
+      "import.previewId": "Target ID",
+      "import.previewOrigin": "Source",
+      "import.previewTarget": "Target",
+      "import.previewContent": "Content",
+      "import.previewLicense": "License",
+      "import.previewDescription": "Description",
+      "import.previewCost": "Estimated cost",
+      "import.previewConflict": "Conflict",
+      "import.previewConflictText": "A skill with that ID already exists; you will be asked to confirm replacing it with a backup.",
+      "import.previewMove": "Move and remove",
+      "import.previewMoveOutside": "Available: the source is outside the project and the original folder will be deleted after verifying the copy.",
+      "import.previewMoveInside": "Available: the folder will be copied and the original project folder deleted after verifying the copy.",
+      "import.previewMoveUnavailable": "Unavailable: {reason}",
+      "import.filesCount": {
+        one: "{count} file \xB7 {size}",
+        other: "{count} files \xB7 {size}"
+      },
+      "import.previewFiles": "Files: {files}{more}",
+      "loading.bank": "Loading bank\u2026",
+      "loading.short": "Loading\u2026",
+      "kpi.activeOf": "{active} of {total}",
+      "kpi.inProject": "in this project",
+      "kpi.inProjectExternal": {
+        one: "in this project \xB7 {count} managed external skill",
+        other: "in this project \xB7 {count} managed external skills"
+      },
+      "kpi.noProject": "no project open",
+      "kpi.tokensTarget": "Target: \u22641,000 tok/session (max 2,000)",
+      "meter.ariaValue": "{tokens} of {budget} tok/session ({label})",
+      "kpi.savingsSub": {
+        one: "vs {total} in the bank \xB7 {count} inactive",
+        other: "vs {total} in the bank \xB7 {count} inactive"
+      },
+      "kpi.packagesSub": "{inUse} of {total} with active skills",
+      "compact.tokens": "{tokens} tok/session",
+      "compact.savings": "estimated savings {savings} \xB7 vs {total}",
+      "bankBtnTitle": "Bank path: {path}",
+      "filters.all": "All {count}",
+      "filters.active": "Active {count}",
+      "filters.inactive": "Inactive {count}",
+      "category.all": "All categories",
+      "controls.activateVisible": "Activate visible ({count})",
+      "controls.deactivateVisible": "Deactivate visible ({count})",
+      "controls.deactivateAll": "Deactivate all active ({count})",
+      "pkg.appliedStatus": "Applied",
+      "pkg.noValidStatus": "No valid skills",
+      "pkg.noValidDesc": "This package has no IDs present in the bank.",
+      "pkg.noDescription": "No description.",
+      "pkg.coverageAria": "Coverage of {name}",
+      "pkg.replace": "Replace",
+      "pkg.replaceTitle": "This package is already fully active",
+      "pkg.replaceUnavailable": "No valid skills",
+      "pkg.replaceHint": "Replace the active bank skills with this package's",
+      "pkg.add": "Add",
+      "pkg.addHint": "Add this package's skills to the active ones",
+      "pkg.none": "No packages.json in the bank.",
+      "list.countSame": "{total} skills",
+      "list.countFiltered": "{filtered} of {total} skills",
+      "list.noResults": "No results",
+      "list.noResultsFor": " for \u201C{query}\u201D",
+      "list.noMatches": "No skills match{forQuery} the current filters.",
+      "list.clearFilters": "Clear search and filters",
+      "list.emptyTitle": "This bank has no skills yet",
+      "list.emptyText": "Check that the path contains skills/, packages.json and catalog.json.",
+      "list.reviewBank": "Review bank path",
+      "badge.noDescription": "no description",
+      "badge.checkFrontmatter": "Check this skill's frontmatter",
+      "list.noDescription": "(no description)",
+      "switch.activateAria": "Activate {id}",
+      "switch.deactivateAria": "Deactivate {id}",
+      "switch.activeTitle": "Active: visible to the model",
+      "switch.inactiveTitle": "Inactive: hidden from the model (0 tokens)",
+      "detail.select": "Select a skill to see its details and SKILL.md.",
+      "detail.cost": "{desc}/session \xB7 body {body}",
+      "detail.costTitle": "Estimated cost of name + description per session and of the body when invoked",
+      "detail.missingDescription": "This skill has no description in its frontmatter; it will not be advertised correctly to the model.",
+      "detail.longDescription": "The description exceeds 1024 characters; OpenCode may skip it or fail to load it.",
+      "detail.usage": {
+        one: "1 invocation \xB7 {last}",
+        other: "{count} invocations \xB7 {last}"
+      },
+      "detail.noUsage": "No usage records",
+      "detail.category": "Category",
+      "detail.license": "License",
+      "detail.origin": "Origin",
+      "detail.tip": "Tip",
+      "detail.path": "Path",
+      "detail.invoking": "Invoking\u2026",
+      "detail.invoke": "Invoke in chat",
+      "detail.invokeTitle": "Puts this skill's instructions into the chat box without sending them",
+      "detail.copyId": "Copy ID",
+      "detail.hintActive": "Active: the model can load it on its own (~{tokens} tok/session). \u201CInvoke\u201D loads it manually into the chat.",
+      "detail.hintInactive": "Inactive: 0 tokens and hidden from the model. \u201CInvoke\u201D puts its instructions into the chat box without sending them.",
+      "detail.preview": "Preview \xB7 SKILL.md",
+      "detail.loadingPreview": "Loading SKILL.md...",
+      "project.importFromPath": "Import from path\u2026",
+      "project.importFromPathTitle": "Copy or move a skill to the bank from a folder or SKILL.md",
+      "project.noProject": "Open a project to detect its skills and cross-check them with the bank.",
+      "project.externalBanner": {
+        one: "{count} project skill outside your bank",
+        other: "{count} project skills outside your bank"
+      },
+      "project.allAuthorized": "All detected external skills are authorized",
+      "project.externalManageBody": "You can allow Skills Bank to manage their visibility and token cost. Once allowed they stay inactive (0 tokens) until you turn them on with their switch. Managing only adds/removes permission rules; it does not modify files.",
+      "project.externalManagedBody": "Each managed skill is controlled by its switch; unmanaged skills are left untouched.",
+      "project.matchedBanner": {
+        one: "{count} project skill is already in your bank",
+        other: "{count} project skills are already in your bank"
+      },
+      "project.matchedBody": "They were detected in the project sources and are covered by Skills Bank. Their Active/Inactive state is controlled from Skills or the details pane.",
+      "project.noneTitle": "No project skills detected",
+      "project.noneBody": "Checked .opencode/skills, .claude/skills, .agents/skills and configured local paths.",
+      "project.externalSection": "Project skills outside the bank ({count})",
+      "project.managed": "Managed",
+      "project.unmanaged": "Not managed",
+      "project.tokenPerSession": "{tokens} tok/session",
+      "project.sourceMeta": "{path} \xB7 {tokens} tok body",
+      "project.saveToBank": "Save to bank",
+      "project.saveToBankTitle": "Copy this skill to the personal bank and register it in catalog.json",
+      "project.revoke": "Stop managing",
+      "project.revokeTitle": "Removes this skill's permission rules and forgets consent",
+      "project.untouchedNote": "Untouched until you allow it. It will be inactive (0 tokens) once managed.",
+      "project.permit": "Allow management",
+      "project.permitTitle": "Allows Skills Bank to manage {id}; it will not be activated automatically",
+      "project.matchedSection": "Also in your bank ({count}) \xB7 show/hide",
+      "project.matchedNote": "These skills exist in the project and in the bank; Skills Bank rules control their ID from the bank.",
+      "project.inBank": "In bank",
+      "project.unreadableSection": "Unreadable sources ({count})",
+      "project.reasonUnreadable": "no access or path not found",
+      "usage.periodAria": "Usage period",
+      "usage.lastDays": "Last {days} days",
+      "usage.scopeAria": "Usage scope",
+      "usage.import": "Import history",
+      "usage.importTitle": "Reads the local OpenCode database and imports historical calls to bank skills",
+      "usage.clear": "Clear history",
+      "usage.clearTitleAttr": "Deletes local usage history (skills are not affected)",
+      "usage.copy": "Copy report",
+      "usage.copyTitle": "Copies a text summary of usage for the current period and filter",
+      "usage.filterActive": "Active filter: {label}",
+      "usage.removeFilter": "Clear filter",
+      "usage.errors": "Could not read part of the local history: {errors}",
+      "usage.dayFilter": "Day {day}",
+      "day.0": "Mon",
+      "day.1": "Tue",
+      "day.2": "Wed",
+      "day.3": "Thu",
+      "day.4": "Fri",
+      "day.5": "Sat",
+      "day.6": "Sun",
+      "usage.cardInvocations": "Invocations",
+      "usage.cardTopSkill": "Most used skill",
+      "usage.cardUnused": "Active but unused",
+      "usage.cardTopSub": {
+        one: "{count} use \xB7 {tokens} est. tok",
+        other: "{count} uses \xB7 {tokens} est. tok"
+      },
+      "usage.cardNoRecords": "no records in the period",
+      "usage.cardUnusedSave": "you would save {tokens}/session",
+      "usage.cardUnusedNone": "no active skills are unused",
+      "usage.noLoadsFiltered": "No invocations in {label}",
+      "usage.noLoadsFilteredHint": "Try another cell or day, or clear the filter to see the whole period.",
+      "usage.noLoadsTitle": "No invocations in this period yet",
+      "usage.step1": "Invoke a skill from its details to always record it.",
+      "usage.step2": "Install the plugin (\u201CAdd a plugin to OpenCode\u201D permission) to record automatic loads.",
+      "usage.step3": "Import previous history if you already used skills.",
+      "usage.suggestions": "Suggestions",
+      "usage.unusedInsightTitle": {
+        one: "{count} active skill unused in {days} days: ",
+        other: "{count} active skills unused in {days} days: "
+      },
+      "usage.unusedInsightBody": {
+        one: "You could deactivate it to save ~{tokens} tokens/session.",
+        other: "You could deactivate them to save ~{tokens} tokens/session."
+      },
+      "usage.deactivateUnused": "Deactivate unused",
+      "usage.deactivateUnusedTitle": "Deactivate active skills without usage?",
+      "usage.deactivateUnusedBody": {
+        one: "{count} active skill without usage will be deactivated: {ids}.\nEstimated savings: {tokens} tok/session.",
+        other: "{count} active skills without usage will be deactivated: {ids}.\nEstimated savings: {tokens} tok/session."
+      },
+      "usage.deactivateUnusedConfirm": "Deactivate",
+      "usage.deactivatedUnused": {
+        one: "Deactivated {count} unused skill.",
+        other: "Deactivated {count} unused skills."
+      },
+      "usage.manualInsightTitle": "Manual use on inactive skills: ",
+      "usage.manualInsightBody": "You could activate them if you use them often.",
+      "usage.activateThese": "Activate these",
+      "usage.activatedManual": {
+        one: "Activated {count} skill with manual use.",
+        other: "Activated {count} skills with manual use."
+      },
+      "usage.rankingTitle": "Usage ranking",
+      "usage.rankingHint": "Tap a skill to open its details.",
+      "usage.openDetailTitle": "Open details for {id}",
+      "usage.rankMeta": {
+        one: "{count} use \xB7 {tokens} tok \xB7 {last}",
+        other: "{count} uses \xB7 {tokens} tok \xB7 {last}"
+      },
+      "usage.moreRanking": "Showing {shown} of {total} used skills.",
+      "usage.heatTitle": "When? (local time)",
+      "usage.heatSummary": {
+        one: "Peak activity: {day} {hour}:00 \xB7 {count} use",
+        other: "Peak activity: {day} {hour}:00 \xB7 {count} uses"
+      },
+      "usage.noActivity": "No activity in the period",
+      "usage.heatHint": "Tap a cell to filter usage by day and hour.",
+      "usage.heatAria": "Usage heatmap by day and hour. {summary}",
+      "usage.cellTitle": {
+        one: "{slot} \xB7 {count} use",
+        other: "{slot} \xB7 {count} uses"
+      },
+      "usage.cellAria": {
+        one: "{slot}: {count} use. Tap to filter.",
+        other: "{slot}: {count} uses. Tap to filter."
+      },
+      "usage.less": "Less ",
+      "usage.more": " More",
+      "usage.trendTitleLong": "Trend \xB7 last {shown} days (of the {days}-day period)",
+      "usage.trendTitle": "Trend \xB7 last {days} days",
+      "usage.trendHint": "Tap a day to filter usage by date.",
+      "usage.trendColTitle": {
+        one: "{day} \xB7 {count} use",
+        other: "{day} \xB7 {count} uses"
+      },
+      "usage.trendColAria": {
+        one: "{day}: {count} use. Tap to filter by day.",
+        other: "{day}: {count} uses. Tap to filter by day."
+      },
+      "usage.trendPeak": {
+        one: "Peak: {day} ({count} use) \xB7 Total: {total}",
+        other: "Peak: {day} ({count} uses) \xB7 Total: {total}"
+      },
+      "usage.trendNone": "No usage in the period.",
+      "usage.privacyTitle": "Privacy and retention",
+      "usage.privacyBody": "Local history in ~/.opencode-skills-bank/usage: only skill IDs, time, project, session and trigger; never prompts or content. New events are retained for 90 days; imported history is preserved. Previous history is imported with \u201CImport history\u201D."
+    }
+  };
+  var currentLanguage = "es";
+  function resolveLanguage(preference) {
+    if (preference === "es" || preference === "en") return preference;
+    const navigatorLanguage = typeof navigator !== "undefined" && typeof navigator.language === "string" ? navigator.language : "es";
+    return navigatorLanguage.toLowerCase().startsWith("es") ? "es" : "en";
+  }
+  function setLanguage(preference) {
+    currentLanguage = resolveLanguage(preference);
+    if (typeof document !== "undefined" && document.documentElement) {
+      document.documentElement.lang = currentLanguage;
+    }
+    return currentLanguage;
+  }
+  function getLanguage() {
+    return currentLanguage;
+  }
+  function interpolate(template, vars) {
+    return String(template).replace(
+      /\{(\w+)\}/g,
+      (match, name) => vars && Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : match
+    );
+  }
+  function t(key, vars = {}) {
+    const table = MESSAGES[currentLanguage] || MESSAGES.es;
+    let entry = table[key];
+    if (entry === void 0) entry = MESSAGES.es[key];
+    if (entry === void 0) entry = key;
+    if (typeof entry === "function") return String(entry(vars));
+    if (entry && typeof entry === "object") {
+      const count = Number(vars.count);
+      const category = new Intl.PluralRules(currentLanguage).select(Number.isFinite(count) ? count : 0);
+      entry = entry[category] !== void 0 ? entry[category] : entry.other;
+    }
+    return interpolate(entry, vars);
+  }
+  function applyStaticTranslations(root = document) {
+    if (!root || typeof root.querySelectorAll !== "function") return;
+    for (const node of root.querySelectorAll("[data-i18n]")) {
+      const key = node.getAttribute("data-i18n");
+      if (key) node.textContent = t(key);
+    }
+    for (const node of root.querySelectorAll("[data-i18n-html]")) {
+      const key = node.getAttribute("data-i18n-html");
+      if (key) node.innerHTML = t(key);
+    }
+    for (const node of root.querySelectorAll("[data-i18n-placeholder]")) {
+      const key = node.getAttribute("data-i18n-placeholder");
+      if (key) node.setAttribute("placeholder", t(key));
+    }
+    for (const node of root.querySelectorAll("[data-i18n-title]")) {
+      const key = node.getAttribute("data-i18n-title");
+      if (key) node.setAttribute("title", t(key));
+    }
+    for (const node of root.querySelectorAll("[data-i18n-aria-label]")) {
+      const key = node.getAttribute("data-i18n-aria-label");
+      if (key) node.setAttribute("aria-label", t(key));
+    }
+  }
+
   // src/ui/format.js
+  function locale() {
+    return getLanguage() === "en" ? "en" : "es";
+  }
   function formatTokens(n) {
     const value = Math.max(0, Number(n) || 0);
-    if (value >= 1e3) return `~${new Intl.NumberFormat("es", { maximumFractionDigits: 1 }).format(value / 1e3)}k`;
+    if (value >= 1e3) return `~${new Intl.NumberFormat(locale(), { maximumFractionDigits: 1 }).format(value / 1e3)}k`;
     return `~${value}`;
   }
   function formatLastUsed(ts) {
-    if (!ts) return "nunca";
+    if (!ts) return t("time.never");
     const date = new Date(ts);
     if (Number.isNaN(date.getTime())) return "\u2014";
     const diff = Date.now() - ts;
     const minutes = Math.floor(diff / 6e4);
-    if (minutes < 1) return "hace un momento";
-    if (minutes < 60) return `hace ${minutes} min`;
+    if (minutes < 1) return t("time.justNow");
+    if (minutes < 60) return t("time.minutesAgo", { count: minutes });
     const hours = Math.floor(minutes / 60);
-    if (hours < 24) return `hace ${hours} h`;
+    if (hours < 24) return t("time.hoursAgo", { count: hours });
     const days = Math.floor(hours / 24);
-    if (days < 30) return `hace ${days} d`;
-    return date.toLocaleDateString();
+    if (days < 30) return t("time.daysAgo", { count: days });
+    return date.toLocaleDateString(locale());
   }
   function formatBytes(bytes) {
     const value = Math.max(0, Number(bytes) || 0);
-    if (value >= 1024 * 1024) return `${new Intl.NumberFormat("es", { maximumFractionDigits: 1 }).format(value / (1024 * 1024))} MB`;
-    if (value >= 1024) return `${new Intl.NumberFormat("es", { maximumFractionDigits: 1 }).format(value / 1024)} KB`;
+    if (value >= 1024 * 1024) {
+      return `${new Intl.NumberFormat(locale(), { maximumFractionDigits: 1 }).format(value / (1024 * 1024))} MB`;
+    }
+    if (value >= 1024) return `${new Intl.NumberFormat(locale(), { maximumFractionDigits: 1 }).format(value / 1024)} KB`;
     return `${value} B`;
   }
   function errorText2(error) {
@@ -11101,7 +12058,7 @@ ${description}`),
     const duration = options.duration || (kind === "error" ? 8e3 : 5e3);
     state2.toastTimer = setTimeout(() => hideToast(app2), duration);
   }
-  function confirmAction(app2, { title, body, confirmLabel = "Confirmar", danger = false }) {
+  function confirmAction(app2, { title, body, confirmLabel = t("common.confirm"), danger = false }) {
     const { els: els2 } = app2;
     return new Promise((resolve) => {
       els2.confirmTitle.textContent = title;
@@ -11122,7 +12079,7 @@ ${description}`),
     const { els: els2, state: state2 } = app2;
     if (state2.error) {
       els2.error.hidden = false;
-      els2.errorTitle.textContent = state2.errorTitle || "No se pudo completar la acci\xF3n";
+      els2.errorTitle.textContent = state2.errorTitle || t("error.defaultTitle");
       const match = /^([A-Z_]+):\s*(.*)$/.exec(state2.error);
       if (match) {
         els2.errorText.textContent = match[2];
@@ -11221,12 +12178,171 @@ ${description}`),
     for (const [el2, key] of pairs2) if (el2) el2.dataset.focusKey = key;
   }
 
+  // src/ui/render-overview.js
+  var BUDGET_BAD = 2e3;
+  function categoryLabel(category) {
+    const value = category || "otros";
+    return value === "otros" ? t("category.others") : value;
+  }
+  function renderKpis(app2) {
+    const { state: state2, els: els2 } = app2;
+    const loadingInitial = state2.loading && !state2.loadedOnce;
+    const all = allProjectSkills(state2);
+    const total = all.length;
+    const activeSkills = activeEntries(state2);
+    const activeCount = activeSkills.length;
+    const activeTokens = activeTokensFor(activeSkills);
+    const totalTokens = activeTokensFor(all);
+    const savings = Math.max(0, totalTokens - activeTokens);
+    const hiddenCount = Math.max(0, total - activeCount);
+    const budget = budgetInfo(activeTokens);
+    const budgetLabel = t(budget.labelKey);
+    if (loadingInitial) {
+      els2.kpiActive.textContent = "\u2014";
+      els2.kpiActiveSub.textContent = t("loading.bank");
+      els2.kpiTokens.textContent = "\u2014";
+      els2.kpiTokensSub.textContent = t("loading.bank");
+      els2.kpiSavings.textContent = "\u2014";
+      els2.kpiSavingsSub.textContent = "";
+      els2.kpiPackages.textContent = "\u2014";
+      els2.kpiPackagesSub.textContent = t("loading.bank");
+      els2.cActive.textContent = "\u2014";
+      els2.cTotal.textContent = "\u2014";
+      els2.cTokens.textContent = t("loading.bank");
+      els2.cSavings.textContent = "\u2014";
+      els2.cBudget.textContent = t("loading.short");
+      els2.cBudget.className = "status-pill neutral";
+      els2.cMeter.style.width = "0%";
+      els2.kpiBudgetBadge.textContent = t("loading.short");
+      els2.kpiBudgetBadge.className = "status-pill neutral";
+      els2.kpiMeter.style.width = "0%";
+      return;
+    }
+    els2.kpiActive.textContent = t("kpi.activeOf", { active: activeCount, total });
+    const externalActive = managedExternalSkills(state2).filter((s) => state2.active.has(s.id)).length;
+    els2.kpiActiveSub.textContent = state2.directory ? externalActive ? t("kpi.inProjectExternal", { count: externalActive }) : t("kpi.inProject") : t("kpi.noProject");
+    els2.kpiTokens.textContent = formatTokens(activeTokens);
+    els2.kpiTokensSub.textContent = t("kpi.tokensTarget");
+    els2.kpiTokensCard.classList.remove("budget-ok", "budget-warn", "budget-bad");
+    els2.kpiTokensCard.classList.add(`budget-${budget.key}`);
+    els2.kpiBudgetBadge.textContent = budgetLabel;
+    els2.kpiBudgetBadge.className = `status-pill ${budget.key}`;
+    const pct = Math.min(100, Math.round(activeTokens / BUDGET_BAD * 100));
+    els2.kpiMeter.style.width = `${pct}%`;
+    els2.kpiMeterWrap.className = `meter ${budget.key === "ok" ? "" : budget.key}`;
+    els2.kpiMeterWrap.setAttribute("aria-valuenow", String(activeTokens));
+    els2.kpiMeterWrap.setAttribute(
+      "aria-valuetext",
+      t("meter.ariaValue", { tokens: formatTokens(activeTokens), budget: BUDGET_BAD, label: budgetLabel })
+    );
+    els2.kpiSavings.textContent = formatTokens(savings);
+    els2.kpiSavingsSub.textContent = t("kpi.savingsSub", {
+      count: hiddenCount,
+      total: formatTokens(totalTokens)
+    });
+    const packageNames = Object.keys(state2.packages);
+    const inUse = packageNames.filter((name) => packageCoverage(state2, name).active > 0).length;
+    els2.kpiPackages.textContent = String(packageNames.length);
+    els2.kpiPackagesSub.textContent = t("kpi.packagesSub", { inUse, total: packageNames.length });
+    els2.cActive.textContent = String(activeCount);
+    els2.cTotal.textContent = String(total);
+    els2.cTokens.textContent = t("compact.tokens", { tokens: formatTokens(activeTokens) });
+    els2.cSavings.textContent = t("compact.savings", { savings: formatTokens(savings), total: formatTokens(totalTokens) });
+    els2.cBudget.textContent = budgetLabel;
+    els2.cBudget.className = `status-pill ${budget.key}`;
+    els2.cMeter.style.width = `${pct}%`;
+    els2.cMeter.className = budget.key === "ok" ? "" : budget.key;
+    els2.cMeterWrap.className = `meter ${budget.key === "ok" ? "" : budget.key}`;
+    els2.cMeterWrap.setAttribute("aria-valuenow", String(activeTokens));
+    els2.cMeterWrap.setAttribute(
+      "aria-valuetext",
+      t("meter.ariaValue", { tokens: formatTokens(activeTokens), budget: BUDGET_BAD, label: budgetLabel })
+    );
+    els2.ctabSkills.textContent = String(total);
+    els2.ctabPackages.textContent = String(packageNames.length);
+    const externalCount = state2.discovered.external.length;
+    els2.ctabProject.textContent = externalCount ? String(externalCount) : "";
+    els2.etabProject.textContent = externalCount ? String(externalCount) : "";
+    els2.configPathLabel.textContent = state2.configPath;
+    els2.bankBtn.title = t("bankBtnTitle", { path: state2.bankPath });
+    els2.bankBtn.setAttribute("aria-label", t("bankBtnTitle", { path: state2.bankPath }));
+  }
+  function renderStateFilters(app2) {
+    const { state: state2, els: els2 } = app2;
+    const total = state2.skills.length;
+    const active2 = activeSkillList(state2).length;
+    const options = [
+      { id: "all", label: t("filters.all", { count: total }) },
+      { id: "active", label: t("filters.active", { count: active2 }) },
+      { id: "inactive", label: t("filters.inactive", { count: Math.max(0, total - active2) }) }
+    ];
+    els2.stateFilters.innerHTML = "";
+    for (const option of options) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const isActive = state2.stateFilter === option.id;
+      btn.className = "chip-btn";
+      btn.setAttribute("aria-pressed", String(isActive));
+      btn.dataset.focusKey = `state:${option.id}`;
+      btn.textContent = option.label;
+      btn.addEventListener("click", () => {
+        state2.stateFilter = option.id;
+        app2.actions.saveUiState();
+        app2.actions.renderAll();
+      });
+      els2.stateFilters.appendChild(btn);
+    }
+  }
+  function renderCategoryOptions(app2) {
+    const { state: state2, els: els2 } = app2;
+    const list = categories(state2.skills);
+    els2.categorySelect.innerHTML = "";
+    const all = document.createElement("option");
+    all.value = "all";
+    all.textContent = t("category.all");
+    els2.categorySelect.appendChild(all);
+    for (const [cat, count] of list) {
+      const opt = document.createElement("option");
+      opt.value = cat;
+      opt.textContent = `${categoryLabel(cat)} (${count})`;
+      els2.categorySelect.appendChild(opt);
+    }
+    if (!list.some(([cat]) => cat === state2.categoryFilter)) state2.categoryFilter = "all";
+    els2.categorySelect.value = state2.categoryFilter;
+  }
+  function renderControls(app2) {
+    const { state: state2, els: els2 } = app2;
+    const noProject = !state2.directory;
+    const busy = state2.saving || state2.loading;
+    const visible = filteredSkills(state2);
+    const visibleAnyActive = visible.some((skill) => state2.active.has(skill.id));
+    const visibleAnyInactive = visible.some((skill) => !state2.active.has(skill.id));
+    const activeAll = activeEntries(state2);
+    els2.activateVisible.textContent = t("controls.activateVisible", { count: visible.length });
+    els2.activateVisible.disabled = busy || noProject || visible.length === 0 || !visibleAnyInactive;
+    els2.deactivateVisible.textContent = t("controls.deactivateVisible", { count: visible.length });
+    els2.deactivateVisible.disabled = busy || noProject || visible.length === 0 || !visibleAnyActive;
+    els2.deactivateAll.textContent = t("controls.deactivateAll", { count: activeAll.length });
+    els2.deactivateAll.disabled = busy || noProject || activeAll.length === 0;
+    els2.undoBtn.hidden = !state2.undo;
+    els2.undoBtn.disabled = busy || noProject;
+    if (els2.undoBtn.hidden && els2.bulkMenu.open) els2.bulkMenu.open = false;
+    els2.saveBank.disabled = state2.saving;
+    els2.reloadBank.disabled = state2.loading;
+    els2.refreshBtn.disabled = busy;
+    els2.refreshBtn.classList.toggle("is-loading", state2.loading);
+    els2.refreshBtn.setAttribute("aria-busy", String(state2.loading));
+    els2.sortSelect.value = state2.sort;
+    els2.categorySelect.value = state2.categoryFilter;
+    if (document.activeElement !== els2.search) els2.search.value = state2.query;
+  }
+
   // src/ui/render-skills.js
   function renderList(app2) {
     const { state: state2, els: els2 } = app2;
     const filtered = filteredSkills(state2);
     const total = state2.skills.length;
-    els2.resultCount.textContent = filtered.length === total ? `${total} skills` : `${filtered.length} de ${total} skills`;
+    els2.resultCount.textContent = filtered.length === total ? t("list.countSame", { total }) : t("list.countFiltered", { filtered: filtered.length, total });
     els2.list.innerHTML = "";
     if (state2.loading) {
       els2.list.setAttribute("aria-busy", "true");
@@ -11244,22 +12360,22 @@ ${description}`),
       const strong = document.createElement("strong");
       const text = document.createElement("span");
       if (total) {
-        strong.textContent = "Sin resultados";
-        const q = state2.query.trim() ? ` para \xAB${state2.query.trim()}\xBB` : "";
-        text.textContent = `Ninguna skill coincide${q} con los filtros actuales.`;
+        strong.textContent = t("list.noResults");
+        const q = state2.query.trim() ? t("list.noResultsFor", { query: state2.query.trim() }) : "";
+        text.textContent = t("list.noMatches", { forQuery: q });
         const clear = document.createElement("button");
         clear.type = "button";
         clear.className = "btn small";
-        clear.textContent = "Limpiar b\xFAsqueda y filtros";
+        clear.textContent = t("list.clearFilters");
         clear.addEventListener("click", () => app2.actions.clearFilters());
         empty.append(strong, text, clear);
       } else {
-        strong.textContent = "Este banco a\xFAn no tiene skills";
-        text.textContent = "Revisa que la ruta contenga skills/, packages.json y catalog.json.";
+        strong.textContent = t("list.emptyTitle");
+        text.textContent = t("list.emptyText");
         const review = document.createElement("button");
         review.type = "button";
         review.className = "btn small";
-        review.textContent = "Revisar ruta del banco";
+        review.textContent = t("list.reviewBank");
         review.addEventListener("click", () => app2.actions.openPanel("bank"));
         empty.append(strong, text, review);
       }
@@ -11287,22 +12403,22 @@ ${description}`),
       idEl.textContent = skill.id;
       const catBadge = document.createElement("span");
       catBadge.className = "badge cat";
-      catBadge.textContent = skill.category || "otros";
+      catBadge.textContent = categoryLabel(skill.category);
       const tokenBadge = document.createElement("span");
       tokenBadge.className = "badge tok";
       tokenBadge.textContent = formatTokens(skill.descriptionTokens);
-      tokenBadge.title = "Tokens estimados de nombre + descripci\xF3n por sesi\xF3n";
+      tokenBadge.title = t("detail.costTitle");
       top.append(idEl, catBadge, tokenBadge);
       if (skill.broken) {
         const warn2 = document.createElement("span");
         warn2.className = "badge warn";
-        warn2.textContent = skill.missingDescription ? "sin descripci\xF3n" : ">1024";
-        warn2.title = "Revisa el frontmatter de esta skill";
+        warn2.textContent = skill.missingDescription ? t("badge.noDescription") : ">1024";
+        warn2.title = t("badge.checkFrontmatter");
         top.appendChild(warn2);
       }
       const desc = document.createElement("span");
       desc.className = "skill-desc";
-      desc.textContent = skill.description || "(sin descripci\xF3n)";
+      desc.textContent = skill.description || t("list.noDescription");
       main.append(top, desc);
       const side = document.createElement("div");
       side.className = "skill-side";
@@ -11311,14 +12427,14 @@ ${description}`),
       switchBtn.className = `switch${active2 ? " on" : ""}`;
       switchBtn.setAttribute("role", "switch");
       switchBtn.setAttribute("aria-checked", String(active2));
-      switchBtn.setAttribute("aria-label", `${active2 ? "Desactivar" : "Activar"} ${skill.id}`);
-      switchBtn.title = active2 ? "Activa: visible para el modelo" : "Inactiva: oculta al modelo (0 tokens)";
+      switchBtn.setAttribute("aria-label", t(active2 ? "switch.deactivateAria" : "switch.activateAria", { id: skill.id }));
+      switchBtn.title = active2 ? t("switch.activeTitle") : t("switch.inactiveTitle");
       switchBtn.dataset.focusKey = `switch:${skill.id}`;
       switchBtn.disabled = state2.saving || !state2.directory;
       switchBtn.addEventListener("click", () => app2.actions.toggleSkill(skill.id, !active2));
       const tag = document.createElement("span");
       tag.className = `state-tag${active2 ? " on" : ""}`;
-      tag.textContent = active2 ? "Activa" : "Inactiva";
+      tag.textContent = active2 ? t("common.active") : t("common.inactive");
       side.append(switchBtn, tag);
       row.append(main, side);
       frag.appendChild(row);
@@ -11332,7 +12448,7 @@ ${description}`),
     if (!skill) {
       const empty = document.createElement("div");
       empty.className = "detail-empty";
-      empty.textContent = "Selecciona una skill para ver su detalle y su SKILL.md.";
+      empty.textContent = t("detail.select");
       els2.detailBody.appendChild(empty);
       return;
     }
@@ -11347,18 +12463,21 @@ ${description}`),
     stateRow.className = "detail-state";
     const statePill = document.createElement("span");
     statePill.className = `status-pill ${active2 ? "ok" : "neutral"}`;
-    statePill.textContent = active2 ? "Activa" : "Inactiva";
+    statePill.textContent = active2 ? t("common.active") : t("common.inactive");
     const cost = document.createElement("span");
     cost.className = "detail-cost";
-    cost.textContent = `${formatTokens(skill.descriptionTokens)}/sesi\xF3n \xB7 cuerpo ${formatTokens(skill.bodyTokens)}`;
-    cost.title = "Coste estimado de nombre + descripci\xF3n por sesi\xF3n y del cuerpo al invocarla";
+    cost.textContent = t("detail.cost", {
+      desc: formatTokens(skill.descriptionTokens),
+      body: formatTokens(skill.bodyTokens)
+    });
+    cost.title = t("detail.costTitle");
     const sw = document.createElement("button");
     sw.type = "button";
     sw.id = "detailSwitch";
     sw.className = `switch${active2 ? " on" : ""}`;
     sw.setAttribute("role", "switch");
     sw.setAttribute("aria-checked", String(active2));
-    sw.setAttribute("aria-label", `${active2 ? "Desactivar" : "Activar"} ${skill.id}`);
+    sw.setAttribute("aria-label", t(active2 ? "switch.deactivateAria" : "switch.activateAria", { id: skill.id }));
     sw.dataset.focusKey = "detail-switch";
     sw.disabled = state2.saving || !state2.directory;
     sw.addEventListener("click", () => app2.actions.toggleSkill(skill.id, !active2));
@@ -11367,30 +12486,33 @@ ${description}`),
     els2.detailBody.appendChild(hero);
     const desc = document.createElement("p");
     desc.className = "detail-desc";
-    desc.textContent = skill.description || "(sin descripci\xF3n)";
+    desc.textContent = skill.description || t("list.noDescription");
     els2.detailBody.appendChild(desc);
     if (skill.broken) {
       const warn2 = document.createElement("div");
       warn2.className = "banner error";
-      warn2.textContent = skill.missingDescription ? "Esta skill no tiene descripci\xF3n en el frontmatter; no se anunciar\xE1 correctamente al modelo." : "La descripci\xF3n supera 1024 caracteres; OpenCode podr\xEDa omitirla o fallar al cargarla.";
+      warn2.textContent = skill.missingDescription ? t("detail.missingDescription") : t("detail.longDescription");
       els2.detailBody.appendChild(warn2);
     }
     const usage = skillUsageAllTime(state2.usageEvents, skill.id);
     const dl = document.createElement("dl");
     dl.className = "meta-grid";
     const rows = [
-      ["Uso", usage.count ? `${usage.count} invocaci\xF3n${usage.count === 1 ? "" : "es"} \xB7 ${formatLastUsed(usage.last)}` : "Sin registros de uso"],
-      ["Categor\xEDa", skill.category || "otros"],
-      ["Licencia", skill.license || "\u2014"],
-      ["Origen", skill.origin || "\u2014"]
+      [
+        t("tabs.usage"),
+        usage.count ? t("detail.usage", { count: usage.count, last: formatLastUsed(usage.last) }) : t("detail.noUsage")
+      ],
+      [t("detail.category"), categoryLabel(skill.category)],
+      [t("detail.license"), skill.license || "\u2014"],
+      [t("detail.origin"), skill.origin || "\u2014"]
     ];
-    if (skill.tip) rows.push(["Tip", skill.tip]);
-    rows.push(["Ruta", `${state2.bankPath}/skills/${skill.id}`]);
+    if (skill.tip) rows.push([t("detail.tip"), skill.tip]);
+    rows.push([t("detail.path"), `${state2.bankPath}/skills/${skill.id}`]);
     for (const [label, value] of rows) {
       const dt = document.createElement("dt");
       dt.textContent = label;
       const dd = document.createElement("dd");
-      if (label === "Ruta") dd.className = "mono";
+      if (label === t("detail.path")) dd.className = "mono";
       dd.textContent = value;
       dl.append(dt, dd);
     }
@@ -11400,32 +12522,32 @@ ${description}`),
     const invokeBtn = document.createElement("button");
     invokeBtn.type = "button";
     invokeBtn.className = "btn primary";
-    invokeBtn.textContent = state2.invoking ? "Invocando\u2026" : "Invocar en el chat";
+    invokeBtn.textContent = state2.invoking ? t("detail.invoking") : t("detail.invoke");
     invokeBtn.disabled = !state2.directory || state2.invoking;
-    invokeBtn.title = "Coloca las instrucciones de esta skill en el cuadro de chat sin enviarlas";
+    invokeBtn.title = t("detail.invokeTitle");
     invokeBtn.addEventListener("click", () => app2.actions.invokeSkill(skill));
     const copyBtn = document.createElement("button");
     copyBtn.type = "button";
     copyBtn.className = "btn";
-    copyBtn.textContent = "Copiar ID";
+    copyBtn.textContent = t("detail.copyId");
     copyBtn.addEventListener("click", () => app2.actions.copyId(skill));
     actions2.append(invokeBtn, copyBtn);
     els2.detailBody.appendChild(actions2);
     const hint = document.createElement("p");
     hint.className = "detail-hint";
-    hint.textContent = active2 ? "Activa: el modelo puede cargarla sola (~" + Math.max(0, skill.descriptionTokens) + " tok/sesi\xF3n). \xABInvocar\xBB la carga manualmente en el chat." : "Inactiva: 0 tokens y oculta al modelo. \xABInvocar\xBB coloca sus instrucciones en el cuadro de chat sin enviarlas.";
+    hint.textContent = active2 ? t("detail.hintActive", { tokens: Math.max(0, skill.descriptionTokens) }) : t("detail.hintInactive");
     els2.detailBody.appendChild(hint);
     const previewBlock = document.createElement("details");
     previewBlock.className = "preview-block";
     previewBlock.open = true;
     const summary = document.createElement("summary");
     summary.className = "section-label";
-    summary.textContent = "Vista previa \xB7 SKILL.md";
+    summary.textContent = t("detail.preview");
     previewBlock.appendChild(summary);
     if (state2.previewLoading && state2.previewId === skill.id) {
       const loading = document.createElement("div");
       loading.className = "hint";
-      loading.textContent = "Cargando SKILL.md...";
+      loading.textContent = t("detail.loadingPreview");
       previewBlock.appendChild(loading);
     } else if (state2.previewError && state2.previewId === skill.id) {
       const err = document.createElement("div");
@@ -11442,9 +12564,34 @@ ${description}`),
   }
 
   // src/ui/import-dialog.js
+  var MOVE_REASON_KEYS = /* @__PURE__ */ new Map([
+    ["El origen es o pasa por un enlace/junction; solo se permite copiar.", "import.moveReasonLink"],
+    ["No se puede mover una ra\xEDz de disco.", "import.moveReasonRoot"],
+    ["No se pudo verificar la ruta real del origen; usa Solo copiar.", "import.moveReasonUnverified"]
+  ]);
+  function importMoveReason(reason) {
+    return MOVE_REASON_KEYS.get(reason) ? t(MOVE_REASON_KEYS.get(reason)) : reason;
+  }
+  function syncImportControls(app2) {
+    const { els: els2, state: state2 } = app2;
+    const busy = Boolean(state2.importBusy);
+    const phase = state2.importBusyAction || "";
+    const preview = state2.importPreview;
+    const moveBlocked = Boolean(preview && els2.importMode.value === "move" && !preview.canMove);
+    els2.importCancelBtn.disabled = busy;
+    els2.importSource.disabled = busy;
+    els2.importId.disabled = busy;
+    els2.importMode.disabled = busy;
+    els2.importInspectBtn.disabled = busy;
+    els2.importInspectBtn.textContent = busy && phase === "inspect" ? t("import.reviewing") : t("import.review");
+    els2.importConfirmBtn.disabled = busy || !preview || moveBlocked;
+    els2.importConfirmBtn.textContent = busy && phase === "import" ? t("import.importing") : t("import.confirm");
+  }
   function resetImportForm(app2, prefill = {}) {
     const { els: els2, state: state2 } = app2;
     state2.importPreview = null;
+    state2.importBusy = false;
+    state2.importBusyAction = null;
     els2.importSource.value = prefill.sourcePath || "";
     els2.importId.value = prefill.id || "";
     els2.importMode.value = prefill.mode === "move" ? "move" : "copy";
@@ -11452,10 +12599,7 @@ ${description}`),
     els2.importPreview.innerHTML = "";
     els2.importError.hidden = true;
     els2.importError.textContent = "";
-    els2.importInspectBtn.disabled = false;
-    els2.importInspectBtn.textContent = "Revisar";
-    els2.importConfirmBtn.disabled = true;
-    els2.importConfirmBtn.textContent = "Importar al banco";
+    syncImportControls(app2);
   }
   function showImportError(app2, message) {
     const { els: els2 } = app2;
@@ -11475,28 +12619,37 @@ ${description}`),
       dd.textContent = value;
       dl.append(dt, dd);
     };
-    addRow("ID destino", preview.id, true);
-    addRow("Origen", preview.sourceDir || preview.sourceInput, true);
-    addRow("Destino", preview.targetPath, true);
-    addRow("Contenido", `${preview.filesCount} archivo${preview.filesCount === 1 ? "" : "s"} \xB7 ${formatBytes(preview.totalBytes)}`);
-    addRow("Licencia", `${preview.license}${preview.licenseFiles.length ? ` \xB7 ${preview.licenseFiles.join(", ")}` : ""}`);
-    if (preview.description) addRow("Descripci\xF3n", preview.description);
-    addRow("Coste estimado", `${formatTokens(preview.descriptionTokens)} tok/sesi\xF3n`);
-    if (preview.targetExists) addRow("Conflicto", "Ya existe una skill con ese ID; se pedir\xE1 confirmaci\xF3n para reemplazarla con backup.");
+    addRow(t("import.previewId"), preview.id, true);
+    addRow(t("import.previewOrigin"), preview.sourceDir || preview.sourceInput, true);
+    addRow(t("import.previewTarget"), preview.targetPath, true);
+    addRow(
+      t("import.previewContent"),
+      t("import.filesCount", { count: preview.filesCount, size: formatBytes(preview.totalBytes) })
+    );
+    addRow(
+      t("import.previewLicense"),
+      `${preview.license}${preview.licenseFiles.length ? ` \xB7 ${preview.licenseFiles.join(", ")}` : ""}`
+    );
+    if (preview.description) addRow(t("import.previewDescription"), preview.description);
+    addRow(t("import.previewCost"), t("project.tokenPerSession", { tokens: formatTokens(preview.descriptionTokens) }));
+    if (preview.targetExists) addRow(t("import.previewConflict"), t("import.previewConflictText"));
     if (preview.canMove) {
       addRow(
-        "Mover y quitar",
-        preview.outsideProject ? "Disponible: el origen est\xE1 fuera del proyecto y se eliminar\xE1 la carpeta original tras verificar la copia." : "Disponible: se copiar\xE1 y se eliminar\xE1 la carpeta original del proyecto tras verificar la copia."
+        t("import.previewMove"),
+        preview.outsideProject ? t("import.previewMoveOutside") : t("import.previewMoveInside")
       );
     } else {
-      addRow("Mover y quitar", `No disponible: ${preview.moveReason}`);
+      addRow(t("import.previewMove"), t("import.previewMoveUnavailable", { reason: importMoveReason(preview.moveReason) }));
     }
     els2.importPreview.appendChild(dl);
     if (preview.fileSample.length) {
       const sample = document.createElement("div");
       sample.className = "hint";
       sample.style.marginTop = "6px";
-      sample.textContent = `Archivos: ${preview.fileSample.join(", ")}${preview.filesCount > preview.fileSample.length ? "\u2026" : ""}`;
+      sample.textContent = t("import.previewFiles", {
+        files: preview.fileSample.join(", "),
+        more: preview.filesCount > preview.fileSample.length ? "\u2026" : ""
+      });
       els2.importPreview.appendChild(sample);
     }
   }
@@ -11548,150 +12701,6 @@ ${description}`),
     }
   }
 
-  // src/ui/render-overview.js
-  var BUDGET_BAD = 2e3;
-  function renderKpis(app2) {
-    const { state: state2, els: els2 } = app2;
-    const loadingInitial = state2.loading && !state2.loadedOnce;
-    const all = allProjectSkills(state2);
-    const total = all.length;
-    const activeSkills = activeEntries(state2);
-    const activeCount = activeSkills.length;
-    const activeTokens = activeTokensFor(activeSkills);
-    const totalTokens = activeTokensFor(all);
-    const savings = Math.max(0, totalTokens - activeTokens);
-    const hiddenCount = Math.max(0, total - activeCount);
-    const budget = budgetInfo(activeTokens);
-    if (loadingInitial) {
-      els2.kpiActive.textContent = "\u2014";
-      els2.kpiActiveSub.textContent = "Cargando banco\u2026";
-      els2.kpiTokens.textContent = "\u2014";
-      els2.kpiTokensSub.textContent = "Cargando banco\u2026";
-      els2.kpiSavings.textContent = "\u2014";
-      els2.kpiSavingsSub.textContent = "";
-      els2.kpiPackages.textContent = "\u2014";
-      els2.kpiPackagesSub.textContent = "Cargando banco\u2026";
-      els2.cActive.textContent = "\u2014";
-      els2.cTotal.textContent = "\u2014";
-      els2.cTokens.textContent = "Cargando banco\u2026";
-      els2.cSavings.textContent = "\u2014";
-      els2.cBudget.textContent = "Cargando\u2026";
-      els2.cBudget.className = "status-pill neutral";
-      els2.cMeter.style.width = "0%";
-      els2.kpiBudgetBadge.textContent = "Cargando\u2026";
-      els2.kpiBudgetBadge.className = "status-pill neutral";
-      els2.kpiMeter.style.width = "0%";
-      return;
-    }
-    els2.kpiActive.textContent = `${activeCount} de ${total}`;
-    const externalActive = managedExternalSkills(state2).filter((s) => state2.active.has(s.id)).length;
-    els2.kpiActiveSub.textContent = state2.directory ? externalActive ? `en este proyecto \xB7 ${externalActive} externa${externalActive === 1 ? "" : "s"} gestionada${externalActive === 1 ? "" : "s"}` : "en este proyecto" : "sin proyecto abierto";
-    els2.kpiTokens.textContent = formatTokens(activeTokens);
-    els2.kpiTokensSub.textContent = `Objetivo: \u22641.000 tok/sesi\xF3n (m\xE1x. 2.000)`;
-    els2.kpiTokensCard.classList.remove("budget-ok", "budget-warn", "budget-bad");
-    els2.kpiTokensCard.classList.add(`budget-${budget.key}`);
-    els2.kpiBudgetBadge.textContent = budget.label;
-    els2.kpiBudgetBadge.className = `status-pill ${budget.key}`;
-    const pct = Math.min(100, Math.round(activeTokens / BUDGET_BAD * 100));
-    els2.kpiMeter.style.width = `${pct}%`;
-    els2.kpiMeterWrap.className = `meter ${budget.key === "ok" ? "" : budget.key}`;
-    els2.kpiMeterWrap.setAttribute("aria-valuenow", String(activeTokens));
-    els2.kpiMeterWrap.setAttribute("aria-valuetext", `${formatTokens(activeTokens)} de ${BUDGET_BAD} tok/sesi\xF3n (${budget.label})`);
-    els2.kpiSavings.textContent = formatTokens(savings);
-    els2.kpiSavingsSub.textContent = `frente a ${formatTokens(totalTokens)} del banco \xB7 ${hiddenCount} inactiva${hiddenCount === 1 ? "" : "s"}`;
-    const packageNames = Object.keys(state2.packages);
-    const inUse = packageNames.filter((name) => packageCoverage(state2, name).active > 0).length;
-    els2.kpiPackages.textContent = String(packageNames.length);
-    els2.kpiPackagesSub.textContent = `${inUse} de ${packageNames.length} con skills activas`;
-    els2.cActive.textContent = String(activeCount);
-    els2.cTotal.textContent = String(total);
-    els2.cTokens.textContent = `${formatTokens(activeTokens)} tok/sesi\xF3n`;
-    els2.cSavings.textContent = `ahorro estimado ${formatTokens(savings)} \xB7 frente a ${formatTokens(totalTokens)}`;
-    els2.cBudget.textContent = budget.label;
-    els2.cBudget.className = `status-pill ${budget.key}`;
-    els2.cMeter.style.width = `${pct}%`;
-    els2.cMeter.className = budget.key === "ok" ? "" : budget.key;
-    els2.cMeterWrap.className = `meter ${budget.key === "ok" ? "" : budget.key}`;
-    els2.cMeterWrap.setAttribute("aria-valuenow", String(activeTokens));
-    els2.cMeterWrap.setAttribute("aria-valuetext", `${formatTokens(activeTokens)} de ${BUDGET_BAD} tok/sesi\xF3n (${budget.label})`);
-    els2.ctabSkills.textContent = String(total);
-    els2.ctabPackages.textContent = String(packageNames.length);
-    const externalCount = state2.discovered.external.length;
-    els2.ctabProject.textContent = externalCount ? String(externalCount) : "";
-    els2.etabProject.textContent = externalCount ? String(externalCount) : "";
-    els2.configPathLabel.textContent = state2.configPath;
-    els2.bankBtn.title = `Ruta del banco: ${state2.bankPath}`;
-  }
-  function renderStateFilters(app2) {
-    const { state: state2, els: els2 } = app2;
-    const total = state2.skills.length;
-    const active2 = activeSkillList(state2).length;
-    const options = [
-      { id: "all", label: `Todas ${total}` },
-      { id: "active", label: `Activas ${active2}` },
-      { id: "inactive", label: `Inactivas ${Math.max(0, total - active2)}` }
-    ];
-    els2.stateFilters.innerHTML = "";
-    for (const option of options) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      const isActive = state2.stateFilter === option.id;
-      btn.className = "chip-btn";
-      btn.setAttribute("aria-pressed", String(isActive));
-      btn.dataset.focusKey = `state:${option.id}`;
-      btn.textContent = option.label;
-      btn.addEventListener("click", () => {
-        state2.stateFilter = option.id;
-        app2.actions.saveUiState();
-        app2.actions.renderAll();
-      });
-      els2.stateFilters.appendChild(btn);
-    }
-  }
-  function renderCategoryOptions(app2) {
-    const { state: state2, els: els2 } = app2;
-    const list = categories(state2.skills);
-    els2.categorySelect.innerHTML = "";
-    const all = document.createElement("option");
-    all.value = "all";
-    all.textContent = "Todas las categor\xEDas";
-    els2.categorySelect.appendChild(all);
-    for (const [cat, count] of list) {
-      const opt = document.createElement("option");
-      opt.value = cat;
-      opt.textContent = `${cat} (${count})`;
-      els2.categorySelect.appendChild(opt);
-    }
-    if (!list.some(([cat]) => cat === state2.categoryFilter)) state2.categoryFilter = "all";
-    els2.categorySelect.value = state2.categoryFilter;
-  }
-  function renderControls(app2) {
-    const { state: state2, els: els2 } = app2;
-    const noProject = !state2.directory;
-    const busy = state2.saving || state2.loading;
-    const visible = filteredSkills(state2);
-    const visibleAnyActive = visible.some((skill) => state2.active.has(skill.id));
-    const visibleAnyInactive = visible.some((skill) => !state2.active.has(skill.id));
-    const activeAll = activeEntries(state2);
-    els2.activateVisible.textContent = `Activar visibles (${visible.length})`;
-    els2.activateVisible.disabled = busy || noProject || visible.length === 0 || !visibleAnyInactive;
-    els2.deactivateVisible.textContent = `Desactivar visibles (${visible.length})`;
-    els2.deactivateVisible.disabled = busy || noProject || visible.length === 0 || !visibleAnyActive;
-    els2.deactivateAll.textContent = `Desactivar todas las activas (${activeAll.length})`;
-    els2.deactivateAll.disabled = busy || noProject || activeAll.length === 0;
-    els2.undoBtn.hidden = !state2.undo;
-    els2.undoBtn.disabled = busy || noProject;
-    if (els2.undoBtn.hidden && els2.bulkMenu.open) els2.bulkMenu.open = false;
-    els2.saveBank.disabled = state2.saving;
-    els2.reloadBank.disabled = state2.loading;
-    els2.refreshBtn.disabled = busy;
-    els2.refreshBtn.textContent = state2.loading ? "\u2026" : "\u21BB";
-    els2.refreshBtn.setAttribute("aria-busy", String(state2.loading));
-    els2.sortSelect.value = state2.sort;
-    els2.categorySelect.value = state2.categoryFilter;
-    if (document.activeElement !== els2.search) els2.search.value = state2.query;
-  }
-
   // src/ui/render-packages.js
   function buildPackageCard(app2, name) {
     const { state: state2 } = app2;
@@ -11714,12 +12723,12 @@ ${description}`),
     if (isComplete) {
       const done = document.createElement("span");
       done.className = "status-pill ok";
-      done.textContent = "Aplicado";
+      done.textContent = t("pkg.appliedStatus");
       right.appendChild(done);
     } else if (isEmpty2) {
       const empty = document.createElement("span");
       empty.className = "status-pill warn";
-      empty.textContent = "Sin skills v\xE1lidas";
+      empty.textContent = t("pkg.noValidStatus");
       right.appendChild(empty);
     }
     const pkgCount = document.createElement("span");
@@ -11729,12 +12738,12 @@ ${description}`),
     top.append(pkgName, right);
     const desc = document.createElement("p");
     desc.className = "pkg-desc";
-    desc.textContent = isEmpty2 ? "Este paquete no contiene IDs presentes en el banco." : pkg?.description || "Sin descripci\xF3n.";
+    desc.textContent = isEmpty2 ? t("pkg.noValidDesc") : pkg?.description || t("pkg.noDescription");
     card.append(top, desc);
     const bar = document.createElement("div");
     bar.className = "pkg-bar";
     bar.setAttribute("role", "progressbar");
-    bar.setAttribute("aria-label", `Cobertura de ${name}`);
+    bar.setAttribute("aria-label", t("pkg.coverageAria", { name }));
     bar.setAttribute("aria-valuemin", "0");
     bar.setAttribute("aria-valuemax", String(coverage.total));
     bar.setAttribute("aria-valuenow", String(coverage.active));
@@ -11747,16 +12756,16 @@ ${description}`),
     const replaceBtn = document.createElement("button");
     replaceBtn.type = "button";
     replaceBtn.className = "btn primary";
-    replaceBtn.textContent = "Reemplazar";
-    replaceBtn.title = isComplete ? "Este paquete ya est\xE1 activo completo" : isEmpty2 ? "Sin skills v\xE1lidas" : "Reemplaza las skills del banco activas por las de este paquete";
+    replaceBtn.textContent = t("pkg.replace");
+    replaceBtn.title = isComplete ? t("pkg.replaceTitle") : isEmpty2 ? t("pkg.replaceUnavailable") : t("pkg.replaceHint");
     replaceBtn.dataset.focusKey = `pkg-replace:${name}`;
     replaceBtn.disabled = state2.saving || !state2.directory || coverage.total === 0 || isComplete;
     replaceBtn.addEventListener("click", () => app2.actions.applyPackage(name, "replace"));
     const addBtn = document.createElement("button");
     addBtn.type = "button";
     addBtn.className = "btn";
-    addBtn.textContent = "A\xF1adir";
-    addBtn.title = isComplete ? "Este paquete ya est\xE1 activo completo" : "Suma las skills de este paquete a las activas";
+    addBtn.textContent = t("pkg.add");
+    addBtn.title = isComplete ? t("pkg.replaceTitle") : t("pkg.addHint");
     addBtn.dataset.focusKey = `pkg-add:${name}`;
     addBtn.disabled = state2.saving || !state2.directory || coverage.total === 0 || isComplete;
     addBtn.addEventListener("click", () => app2.actions.applyPackage(name, "add"));
@@ -11773,7 +12782,7 @@ ${description}`),
     if (!names.length) {
       const span = document.createElement("span");
       span.className = "hint";
-      span.textContent = "Sin packages.json en el banco.";
+      span.textContent = t("pkg.none");
       els2.packages.appendChild(span);
       els2.packagesCompact.appendChild(span.cloneNode(true));
       return;
@@ -11785,6 +12794,11 @@ ${description}`),
   }
 
   // src/ui/render-project.js
+  function translateReason(reason) {
+    if (getLanguage() === "es") return reason;
+    if (reason === "sin acceso o ruta no encontrada") return t("project.reasonUnreadable");
+    return reason;
+  }
   function renderProject(app2) {
     const { state: state2, els: els2 } = app2;
     els2.projectContent.innerHTML = "";
@@ -11793,8 +12807,8 @@ ${description}`),
     const importBtn = document.createElement("button");
     importBtn.type = "button";
     importBtn.className = "btn small primary";
-    importBtn.textContent = "Importar desde ruta\u2026";
-    importBtn.title = "Copia o mueve una skill al banco desde una carpeta o SKILL.md";
+    importBtn.textContent = t("project.importFromPath");
+    importBtn.title = t("project.importFromPathTitle");
     importBtn.dataset.focusKey = "import-from-path";
     importBtn.disabled = state2.importBusy;
     importBtn.addEventListener("click", () => app2.actions.openImportDialog({}));
@@ -11803,7 +12817,7 @@ ${description}`),
     if (!state2.directory) {
       const empty = document.createElement("div");
       empty.className = "detail-empty";
-      empty.textContent = "Abre un proyecto para detectar sus skills y cruzarlas con el banco.";
+      empty.textContent = t("project.noProject");
       els2.projectContent.appendChild(empty);
       return;
     }
@@ -11822,30 +12836,34 @@ ${description}`),
       const banner = document.createElement("div");
       banner.className = `proj-banner${unmanaged.length ? "" : " success"}`;
       const b = document.createElement("b");
-      b.textContent = unmanaged.length ? `${unmanaged.length} skill${unmanaged.length === 1 ? "" : "s"} del proyecto fuera de tu banco` : "Todas las skills externas detectadas est\xE1n autorizadas";
+      b.textContent = unmanaged.length ? t("project.externalBanner", { count: unmanaged.length }) : t("project.allAuthorized");
       const span = document.createElement("span");
-      span.textContent = unmanaged.length ? "Puedes autorizar a Skills Bank para gestionar su visibilidad y consumo. Al permitirlo quedan inactivas (0 tokens) hasta que las actives con su switch. Gestionar solo a\xF1ade/quita reglas de permiso; no modifica archivos." : "Cada skill gestionada se controla con su switch; las no gestionadas no se tocan.";
+      span.textContent = unmanaged.length ? t("project.externalManageBody") : t("project.externalManagedBody");
       banner.append(b, span);
       els2.projectContent.appendChild(banner);
     } else if (matched.length) {
       const ok = document.createElement("div");
       ok.className = "proj-banner success";
       const b = document.createElement("b");
-      b.textContent = `${matched.length} skill${matched.length === 1 ? "" : "s"} del proyecto ya est\xE1n en tu banco`;
+      b.textContent = t("project.matchedBanner", { count: matched.length });
       const span = document.createElement("span");
-      span.textContent = "Se detectaron en las fuentes del proyecto y est\xE1n cubiertas por Skills Bank. Su estado Activa/Inactiva se controla desde Skills o desde el detalle.";
+      span.textContent = t("project.matchedBody");
       ok.append(b, span);
       els2.projectContent.appendChild(ok);
     } else {
       const ok = document.createElement("div");
       ok.className = "proj-banner neutral";
-      ok.innerHTML = "<b>Sin skills del proyecto detectadas</b><span>Se revisaron .opencode/skills, .claude/skills, .agents/skills y las rutas locales configuradas.</span>";
+      const b = document.createElement("b");
+      b.textContent = t("project.noneTitle");
+      const span = document.createElement("span");
+      span.textContent = t("project.noneBody");
+      ok.append(b, span);
       els2.projectContent.appendChild(ok);
     }
     if (external.length) {
       const label = document.createElement("div");
       label.className = "proj-section-title";
-      label.textContent = `Skills del proyecto fuera del banco (${external.length})`;
+      label.textContent = t("project.externalSection", { count: external.length });
       els2.projectContent.appendChild(label);
       const list = document.createElement("div");
       list.className = "proj-list";
@@ -11863,25 +12881,25 @@ ${description}`),
         badges.className = "skill-top";
         const stateBadge = document.createElement("span");
         stateBadge.className = `badge ${managed ? "ok" : "warn"}`;
-        stateBadge.textContent = managed ? "Gestionada" : "Sin gestionar";
+        stateBadge.textContent = managed ? t("project.managed") : t("project.unmanaged");
         const tokenBadge = document.createElement("span");
         tokenBadge.className = "badge";
-        tokenBadge.textContent = `${formatTokens(skill.descriptionTokens)} tok/sesi\xF3n`;
+        tokenBadge.textContent = t("project.tokenPerSession", { tokens: formatTokens(skill.descriptionTokens) });
         badges.append(stateBadge, tokenBadge);
         head.append(idEl, badges);
         const source = document.createElement("div");
         source.className = "proj-source";
-        source.textContent = `${skill.path} \xB7 ${formatTokens(skill.bodyTokens)} tok de cuerpo`;
+        source.textContent = t("project.sourceMeta", { path: skill.path, tokens: formatTokens(skill.bodyTokens) });
         const desc = document.createElement("div");
         desc.className = "pkg-desc";
-        desc.textContent = skill.description || "(sin descripci\xF3n)";
+        desc.textContent = skill.description || t("list.noDescription");
         const row = document.createElement("div");
         row.className = "proj-row";
         const saveBtn = document.createElement("button");
         saveBtn.type = "button";
         saveBtn.className = "btn small";
-        saveBtn.textContent = "Guardar en el banco";
-        saveBtn.title = "Copia esta skill al banco personal y reg\xEDstrala en catalog.json";
+        saveBtn.textContent = t("project.saveToBank");
+        saveBtn.title = t("project.saveToBankTitle");
         saveBtn.dataset.focusKey = `ext-save:${skill.id}`;
         saveBtn.disabled = state2.saving || state2.importBusy;
         saveBtn.addEventListener(
@@ -11891,21 +12909,21 @@ ${description}`),
         if (managed) {
           const tag = document.createElement("span");
           tag.className = `state-tag${active2 ? " on" : ""}`;
-          tag.textContent = active2 ? "Activa" : "Inactiva";
+          tag.textContent = active2 ? t("common.active") : t("common.inactive");
           const sw = document.createElement("button");
           sw.type = "button";
           sw.className = `switch${active2 ? " on" : ""}`;
           sw.setAttribute("role", "switch");
           sw.setAttribute("aria-checked", String(active2));
-          sw.setAttribute("aria-label", `${active2 ? "Desactivar" : "Activar"} ${skill.id}`);
+          sw.setAttribute("aria-label", t(active2 ? "switch.deactivateAria" : "switch.activateAria", { id: skill.id }));
           sw.dataset.focusKey = `ext-switch:${skill.id}`;
           sw.disabled = state2.saving;
           sw.addEventListener("click", () => app2.actions.toggleExternal(skill.id, !active2));
           const revoke = document.createElement("button");
           revoke.type = "button";
           revoke.className = "btn small danger-ghost";
-          revoke.textContent = "Dejar de gestionar";
-          revoke.title = "Quita las reglas de permiso de esta skill y olvida el consentimiento";
+          revoke.textContent = t("project.revoke");
+          revoke.title = t("project.revokeTitle");
           revoke.dataset.focusKey = `ext-revoke:${skill.id}`;
           revoke.disabled = state2.saving;
           revoke.addEventListener("click", () => app2.actions.revokeExternal(skill.id));
@@ -11913,12 +12931,12 @@ ${description}`),
         } else {
           const note = document.createElement("span");
           note.className = "proj-note";
-          note.textContent = "No se toca hasta que lo permitas. Quedar\xE1 inactiva (0 tokens) al gestionarla.";
+          note.textContent = t("project.untouchedNote");
           const allow = document.createElement("button");
           allow.type = "button";
           allow.className = "btn small primary";
-          allow.textContent = "Permitir gesti\xF3n";
-          allow.title = `Permite a Skills Bank gestionar ${skill.id}; no se activar\xE1 autom\xE1ticamente`;
+          allow.textContent = t("project.permit");
+          allow.title = t("project.permitTitle", { id: skill.id });
           allow.dataset.focusKey = `ext-allow:${skill.id}`;
           allow.disabled = state2.saving;
           allow.addEventListener("click", () => app2.actions.permitExternal(skill.id));
@@ -11934,12 +12952,12 @@ ${description}`),
       details.className = "proj-collapse";
       details.open = matched.length <= 4;
       const summary = document.createElement("summary");
-      summary.textContent = `Tambi\xE9n en tu banco (${matched.length}) \xB7 mostrar/ocultar`;
+      summary.textContent = t("project.matchedSection", { count: matched.length });
       details.appendChild(summary);
       const note = document.createElement("div");
       note.className = "proj-note";
       note.style.marginBottom = "8px";
-      note.textContent = "Estas skills existen en el proyecto y en el banco; las reglas de Skills Bank controlan su ID desde el banco.";
+      note.textContent = t("project.matchedNote");
       details.appendChild(note);
       const list = document.createElement("div");
       list.className = "proj-list";
@@ -11953,11 +12971,11 @@ ${description}`),
         idEl.textContent = skill.id;
         const coverageBadge = document.createElement("span");
         coverageBadge.className = "badge ok";
-        coverageBadge.textContent = "En banco";
+        coverageBadge.textContent = t("project.inBank");
         const stateBadge = document.createElement("span");
         const isActive = state2.active.has(skill.id);
         stateBadge.className = `badge ${isActive ? "ok" : ""}`;
-        stateBadge.textContent = isActive ? "Activa" : "Inactiva";
+        stateBadge.textContent = isActive ? t("common.active") : t("common.inactive");
         head.append(idEl, coverageBadge, stateBadge);
         const source = document.createElement("div");
         source.className = "proj-source";
@@ -11971,7 +12989,7 @@ ${description}`),
     if (unreadable.length) {
       const label = document.createElement("div");
       label.className = "proj-section-title";
-      label.textContent = `Fuentes no legibles (${unreadable.length})`;
+      label.textContent = t("project.unreadableSection", { count: unreadable.length });
       els2.projectContent.appendChild(label);
       const list = document.createElement("div");
       list.className = "proj-list";
@@ -11983,7 +13001,7 @@ ${description}`),
         source.textContent = item.source;
         const reason = document.createElement("div");
         reason.className = "proj-note";
-        reason.textContent = item.reason;
+        reason.textContent = translateReason(item.reason);
         card.append(source, reason);
         list.appendChild(card);
       }
@@ -11992,7 +13010,9 @@ ${description}`),
   }
 
   // src/ui/render-usage.js
-  var DAY_NAMES = ["Lun", "Mar", "Mi\xE9", "Jue", "Vie", "S\xE1b", "Dom"];
+  function dayNames() {
+    return [0, 1, 2, 3, 4, 5, 6].map((index) => t(`day.${index}`));
+  }
   function renderUsage(app2) {
     const { state: state2, els: els2 } = app2;
     els2.usageContent.innerHTML = "";
@@ -12000,6 +13020,7 @@ ${description}`),
     const effectiveScope = state2.directory ? state2.usageScope : "all";
     const skillsById = Object.fromEntries(allProjectSkills(state2).map((skill) => [skill.id, skill]));
     const now = Date.now();
+    const names = dayNames();
     const baseAgg = aggregateUsage(state2.usageEvents, {
       skillsById,
       project: state2.directory,
@@ -12008,7 +13029,7 @@ ${description}`),
       now
     });
     const hasSliceFilter = Boolean(state2.usageSlot || state2.usageDay);
-    const filterLabel = state2.usageSlot ? `${DAY_NAMES[state2.usageSlot.day]} ${String(state2.usageSlot.hour).padStart(2, "0")}:00` : state2.usageDay ? `D\xEDa ${state2.usageDay}` : "";
+    const filterLabel = state2.usageSlot ? `${names[state2.usageSlot.day]} ${String(state2.usageSlot.hour).padStart(2, "0")}:00` : state2.usageDay ? t("usage.dayFilter", { day: state2.usageDay }) : "";
     const agg = hasSliceFilter ? aggregateUsage(state2.usageEvents, {
       skillsById,
       project: state2.directory,
@@ -12026,11 +13047,11 @@ ${description}`),
     period.id = "usagePeriod";
     period.className = "text-input";
     period.dataset.focusKey = "usage-period";
-    period.setAttribute("aria-label", "Periodo de uso");
+    period.setAttribute("aria-label", t("usage.periodAria"));
     for (const days of [7, 30, 90, 180, 365]) {
       const opt = document.createElement("option");
       opt.value = String(days);
-      opt.textContent = `\xDAltimos ${days} d\xEDas`;
+      opt.textContent = t("usage.lastDays", { days });
       opt.selected = state2.usageRange === days;
       period.appendChild(opt);
     }
@@ -12045,15 +13066,15 @@ ${description}`),
     scope.id = "usageScope";
     scope.className = "text-input";
     scope.dataset.focusKey = "usage-scope";
-    scope.setAttribute("aria-label", "Alcance de uso");
+    scope.setAttribute("aria-label", t("usage.scopeAria"));
     const optProject = document.createElement("option");
     optProject.value = "project";
-    optProject.textContent = "Proyecto actual";
+    optProject.textContent = t("scope.project");
     optProject.disabled = !state2.directory;
     optProject.selected = effectiveScope === "project";
     const optAll = document.createElement("option");
     optAll.value = "all";
-    optAll.textContent = "Todos los proyectos";
+    optAll.textContent = t("scope.all");
     optAll.selected = effectiveScope === "all";
     scope.append(optProject, optAll);
     scope.addEventListener("change", () => {
@@ -12070,28 +13091,32 @@ ${description}`),
     importBtn.type = "button";
     importBtn.className = "btn small";
     importBtn.dataset.focusKey = "usage-import";
-    importBtn.textContent = state2.importing ? "Importando\u2026" : "Importar historial";
-    importBtn.title = "Lee la base local de OpenCode e importa las llamadas hist\xF3ricas a skills del banco";
+    importBtn.textContent = state2.importing ? t("import.importing") : t("usage.import");
+    importBtn.title = t("usage.importTitle");
     importBtn.disabled = state2.importing || state2.loading || state2.usageLoading;
     importBtn.addEventListener("click", () => void app2.actions.importHistory());
     const clearBtn = document.createElement("button");
     clearBtn.type = "button";
     clearBtn.className = "btn small danger-ghost";
     clearBtn.dataset.focusKey = "usage-clear";
-    clearBtn.textContent = "Borrar historial";
+    clearBtn.textContent = t("usage.clear");
     clearBtn.disabled = state2.usageLoading || state2.importing;
-    clearBtn.title = "Elimina el historial local de uso (no afecta a las skills)";
+    clearBtn.title = t("usage.clearTitleAttr");
     clearBtn.addEventListener("click", () => app2.actions.clearUsageHistory());
     const copyBtn = document.createElement("button");
     copyBtn.type = "button";
     copyBtn.className = "btn small";
     copyBtn.dataset.focusKey = "usage-copy";
-    copyBtn.textContent = "Copiar informe";
-    copyBtn.title = "Copia un resumen en texto del uso del periodo y filtro actuales";
+    copyBtn.textContent = t("usage.copy");
+    copyBtn.title = t("usage.copyTitle");
     copyBtn.disabled = state2.usageLoading || state2.importing;
     copyBtn.addEventListener(
       "click",
-      () => void app2.actions.copyUsageReport(agg, effectiveScope === "project" ? "Proyecto actual" : "Todos los proyectos", filterLabel)
+      () => void app2.actions.copyUsageReport(
+        agg,
+        effectiveScope === "project" ? t("scope.project") : t("scope.all"),
+        filterLabel
+      )
     );
     actions2.append(copyBtn, importBtn, clearBtn);
     toolbar.append(controls, actions2);
@@ -12101,12 +13126,12 @@ ${description}`),
       filterBar.className = "usage-filter-bar";
       const pill = document.createElement("span");
       pill.className = "usage-filter-pill";
-      pill.textContent = `Filtro activo: ${filterLabel}`;
+      pill.textContent = t("usage.filterActive", { label: filterLabel });
       const clearFilter = document.createElement("button");
       clearFilter.type = "button";
       clearFilter.className = "btn small";
       clearFilter.dataset.focusKey = "usage-clear-filter";
-      clearFilter.textContent = "Quitar filtro";
+      clearFilter.textContent = t("usage.removeFilter");
       clearFilter.addEventListener("click", () => {
         state2.usageSlot = null;
         state2.usageDay = null;
@@ -12119,7 +13144,7 @@ ${description}`),
     if (state2.usageErrors.length) {
       const warn2 = document.createElement("div");
       warn2.className = "banner error";
-      warn2.textContent = `No se pudo leer parte del historial local: ${state2.usageErrors.join(" \xB7 ")}`;
+      warn2.textContent = t("usage.errors", { errors: state2.usageErrors.join(" \xB7 ") });
       els2.usageContent.appendChild(warn2);
     }
     if (state2.usageLoading) {
@@ -12158,9 +13183,17 @@ ${description}`),
       return card;
     };
     cards.append(
-      makeCard("Invocaciones", String(agg.totalLoads), `${agg.autoCount} auto \xB7 ${agg.manualCount} manual`),
-      makeCard("Skill m\xE1s usada", top ? top.id : "\u2014", top ? `${top.total} usos \xB7 ${formatTokens(top.estTokens)} tok est.` : "sin registros en el periodo"),
-      makeCard("Activas sin uso", String(unusedActive.length), unusedActive.length ? `ahorrar\xEDas ${formatTokens(unusedTokens)}/sesi\xF3n` : "sin skills activas sin uso")
+      makeCard(t("usage.cardInvocations"), String(agg.totalLoads), `${agg.autoCount} auto \xB7 ${agg.manualCount} manual`),
+      makeCard(
+        t("usage.cardTopSkill"),
+        top ? top.id : "\u2014",
+        top ? t("usage.cardTopSub", { count: top.total, tokens: formatTokens(top.estTokens) }) : t("usage.cardNoRecords")
+      ),
+      makeCard(
+        t("usage.cardUnused"),
+        String(unusedActive.length),
+        unusedActive.length ? t("usage.cardUnusedSave", { tokens: formatTokens(unusedTokens) }) : t("usage.cardUnusedNone")
+      )
     );
     els2.usageContent.appendChild(cards);
     if (!agg.totalLoads) {
@@ -12170,15 +13203,15 @@ ${description}`),
       empty.className = "empty-state";
       const strong = document.createElement("strong");
       if (hasSliceFilter) {
-        strong.textContent = `Sin invocaciones en ${filterLabel}`;
+        strong.textContent = t("usage.noLoadsFiltered", { label: filterLabel });
         empty.appendChild(strong);
         const text = document.createElement("span");
-        text.textContent = "Prueba con otra celda o d\xEDa, o quita el filtro para ver todo el periodo.";
+        text.textContent = t("usage.noLoadsFilteredHint");
         empty.appendChild(text);
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "btn small";
-        btn.textContent = "Quitar filtro";
+        btn.textContent = t("usage.removeFilter");
         btn.addEventListener("click", () => {
           state2.usageSlot = null;
           state2.usageDay = null;
@@ -12187,13 +13220,9 @@ ${description}`),
         });
         empty.appendChild(btn);
       } else {
-        strong.textContent = "A\xFAn no hay invocaciones en este periodo";
+        strong.textContent = t("usage.noLoadsTitle");
         empty.appendChild(strong);
-        const steps = [
-          "Invoca una skill desde su detalle para registrarla siempre.",
-          "Instala el plugin (permiso \xABA\xF1adir un plugin a OpenCode\xBB) para registrar cargas autom\xE1ticas.",
-          "Importa el historial anterior si ya usabas skills."
-        ];
+        const steps = [t("usage.step1"), t("usage.step2"), t("usage.step3")];
         for (const text of steps) {
           const p2 = document.createElement("span");
           p2.textContent = text;
@@ -12202,7 +13231,7 @@ ${description}`),
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "btn small primary";
-        btn.textContent = state2.importing ? "Importando\u2026" : "Importar historial";
+        btn.textContent = state2.importing ? t("import.importing") : t("usage.import");
         btn.disabled = state2.importing;
         btn.addEventListener("click", () => void app2.actions.importHistory());
         empty.appendChild(btn);
@@ -12210,13 +13239,12 @@ ${description}`),
       box.appendChild(empty);
       els2.usageContent.appendChild(box);
     } else {
-      const unusedBankIds = unusedActive.filter((s) => state2.skills.some((bank) => bank.id === s.id)).map((s) => s.id);
       const manualInactive = agg.ranking.filter((r) => r.manual > 0 && !state2.active.has(r.id));
       if (unusedActive.length || manualInactive.length) {
         const box = document.createElement("div");
         box.className = "usage-box";
         const title = document.createElement("h3");
-        title.textContent = "Sugerencias";
+        title.textContent = t("usage.suggestions");
         box.appendChild(title);
         const list = document.createElement("div");
         list.className = "insight-list";
@@ -12226,33 +13254,45 @@ ${description}`),
           const text = document.createElement("p");
           text.className = "insight";
           const b = document.createElement("b");
-          b.textContent = `${unusedActive.length} skill${unusedActive.length === 1 ? "" : "s"} activa${unusedActive.length === 1 ? "" : "s"} sin uso en ${agg.rangeDays} d\xEDas: `;
-          text.append(b, document.createTextNode(`${unusedActive.slice(0, 5).map((s) => s.id).join(", ")}${unusedActive.length > 5 ? "\u2026" : ""}. Podr\xEDas desactivarla${unusedActive.length === 1 ? "" : "s"} para ahorrar ~${unusedTokens} tokens/sesi\xF3n.`));
+          b.textContent = t("usage.unusedInsightTitle", { count: unusedActive.length, days: agg.rangeDays });
+          text.append(
+            b,
+            document.createTextNode(
+              `${unusedActive.slice(0, 5).map((s) => s.id).join(", ")}${unusedActive.length > 5 ? "\u2026" : ""}. ${t(
+                "usage.unusedInsightBody",
+                { count: unusedActive.length, tokens: unusedTokens }
+              )}`
+            )
+          );
           item.appendChild(text);
-          if (unusedBankIds.length && state2.directory) {
+          if (state2.directory) {
             const btn = document.createElement("button");
             btn.type = "button";
             btn.className = "btn small";
-            btn.textContent = "Desactivar sin uso";
+            btn.textContent = t("usage.deactivateUnused");
             btn.dataset.focusKey = "insight-deactivate-unused";
             btn.disabled = state2.saving;
             btn.addEventListener("click", async () => {
               const active2 = activeEntries(state2);
-              const target = new Set(unusedBankIds);
+              const target = new Set(unusedActive.map((s) => s.id));
               const next = new Set([...state2.active].filter((id) => !target.has(id)));
               const removed = active2.filter((s) => target.has(s.id));
+              if (!removed.length) return;
               const ok = await confirmAction(app2, {
-                title: "\xBFDesactivar las skills activas sin uso?",
-                body: `Se desactivar\xE1n ${removed.length} skill${removed.length === 1 ? "" : "s"} del banco: ${removed.map((s) => s.id).join(", ")}.
-Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
-                confirmLabel: "Desactivar",
+                title: t("usage.deactivateUnusedTitle"),
+                body: t("usage.deactivateUnusedBody", {
+                  count: removed.length,
+                  ids: removed.map((s) => s.id).join(", "),
+                  tokens: formatTokens(activeTokensFor(removed))
+                }),
+                confirmLabel: t("usage.deactivateUnusedConfirm"),
                 danger: true
               });
               if (!ok) return;
               const saved = await app2.actions.persistActive(next, { silent: true });
               if (saved) {
-                showToast(app2, `Desactivadas ${removed.length} skill${removed.length === 1 ? "" : "s"} sin uso.`, "success", {
-                  actionLabel: "Deshacer",
+                showToast(app2, t("usage.deactivatedUnused", { count: removed.length }), "success", {
+                  actionLabel: t("common.undo"),
                   onAction: () => app2.actions.undoActive(),
                   duration: 7e3
                 });
@@ -12268,8 +13308,13 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
           const text = document.createElement("p");
           text.className = "insight";
           const b = document.createElement("b");
-          b.textContent = "Uso manual en skills inactivas: ";
-          text.append(b, document.createTextNode(`${manualInactive.slice(0, 5).map((r) => r.id).join(", ")}. Podr\xEDas activarlas si las usas con frecuencia.`));
+          b.textContent = t("usage.manualInsightTitle");
+          text.append(
+            b,
+            document.createTextNode(
+              `${manualInactive.slice(0, 5).map((r) => r.id).join(", ")}. ${t("usage.manualInsightBody")}`
+            )
+          );
           item.appendChild(text);
           if (state2.directory) {
             const ids = manualInactive.map((r) => r.id).filter((id) => state2.skills.some((s) => s.id === id));
@@ -12277,15 +13322,15 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
               const btn = document.createElement("button");
               btn.type = "button";
               btn.className = "btn small";
-              btn.textContent = "Activar estas";
+              btn.textContent = t("usage.activateThese");
               btn.dataset.focusKey = "insight-activate-manual";
               btn.disabled = state2.saving;
               btn.addEventListener("click", async () => {
                 const next = /* @__PURE__ */ new Set([...state2.active, ...ids]);
                 const saved = await app2.actions.persistActive(next, { silent: true });
                 if (saved) {
-                  showToast(app2, `Activadas ${ids.length} skill${ids.length === 1 ? "" : "s"} con uso manual.`, "success", {
-                    actionLabel: "Deshacer",
+                  showToast(app2, t("usage.activatedManual", { count: ids.length }), "success", {
+                    actionLabel: t("common.undo"),
                     onAction: () => app2.actions.undoActive(),
                     duration: 7e3
                   });
@@ -12304,12 +13349,12 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
       const rankBox = document.createElement("div");
       rankBox.className = "usage-box";
       const rankTitle = document.createElement("h3");
-      rankTitle.textContent = "Ranking de uso";
+      rankTitle.textContent = t("usage.rankingTitle");
       rankBox.appendChild(rankTitle);
       const rankHint = document.createElement("div");
       rankHint.className = "hint";
       rankHint.style.marginBottom = "4px";
-      rankHint.textContent = "Toca una skill para abrir su detalle.";
+      rankHint.textContent = t("usage.rankingHint");
       rankBox.appendChild(rankHint);
       const maxCount = Math.max(1, ...agg.ranking.map((r) => r.total));
       const rankLimit = compact ? 8 : 15;
@@ -12318,7 +13363,7 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
         row.type = "button";
         row.className = "rank-row";
         row.dataset.focusKey = `rank:${item.id}`;
-        row.title = `Abrir detalle de ${item.id}`;
+        row.title = t("usage.openDetailTitle", { id: item.id });
         row.addEventListener("click", () => app2.actions.openSkillFromUsage(item.id));
         const pos = document.createElement("span");
         pos.className = "rank-pos";
@@ -12328,7 +13373,11 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
         name.textContent = item.id;
         const meta = document.createElement("span");
         meta.className = "rank-meta";
-        meta.textContent = `${item.total} usos \xB7 ${formatTokens(item.estTokens)} tok \xB7 ${formatLastUsed(item.lastUsed)}`;
+        meta.textContent = t("usage.rankMeta", {
+          count: item.total,
+          tokens: formatTokens(item.estTokens),
+          last: formatLastUsed(item.lastUsed)
+        });
         const bar = document.createElement("div");
         bar.className = "rank-bar";
         const fill = document.createElement("i");
@@ -12341,7 +13390,7 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
         const more = document.createElement("div");
         more.className = "hint";
         more.style.marginTop = "6px";
-        more.textContent = `Mostrando ${rankLimit} de ${agg.ranking.length} skills usadas.`;
+        more.textContent = t("usage.moreRanking", { shown: rankLimit, total: agg.ranking.length });
         rankBox.appendChild(more);
       }
       grid.appendChild(rankBox);
@@ -12353,7 +13402,7 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
       const heatBox = document.createElement("div");
       heatBox.className = "usage-box";
       const heatTitle = document.createElement("h3");
-      heatTitle.textContent = "\xBFEn qu\xE9 momentos? (hora local)";
+      heatTitle.textContent = t("usage.heatTitle");
       heatBox.appendChild(heatTitle);
       let maxHeat = 0;
       let peakHeat = { day: 0, hour: 0, value: 0 };
@@ -12364,22 +13413,26 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
           if (v2 > peakHeat.value) peakHeat = { day: d, hour: h, value: v2 };
         }
       }
-      const heatSummary = peakHeat.value ? `Mayor actividad: ${DAY_NAMES[peakHeat.day]} ${String(peakHeat.hour).padStart(2, "0")}:00 \xB7 ${peakHeat.value} uso${peakHeat.value === 1 ? "" : "s"}` : "Sin actividad en el periodo";
+      const heatSummary = peakHeat.value ? t("usage.heatSummary", {
+        day: names[peakHeat.day],
+        hour: String(peakHeat.hour).padStart(2, "0"),
+        count: peakHeat.value
+      }) : t("usage.noActivity");
       const heatHint = document.createElement("div");
       heatHint.className = "hint";
       heatHint.style.marginBottom = "4px";
-      heatHint.textContent = "Toca una celda para filtrar el uso por d\xEDa y hora.";
+      heatHint.textContent = t("usage.heatHint");
       heatBox.appendChild(heatHint);
       const heatWrap = document.createElement("div");
       heatWrap.className = "heatmap-wrap";
       const heat = document.createElement("div");
       heat.className = "heatmap";
       heat.setAttribute("role", "group");
-      heat.setAttribute("aria-label", `Mapa de calor de uso por d\xEDa y hora. ${heatSummary}`);
+      heat.setAttribute("aria-label", t("usage.heatAria", { summary: heatSummary }));
       for (let d = 0; d < 7; d++) {
         const label = document.createElement("span");
         label.className = "heat-label";
-        label.textContent = DAY_NAMES[d];
+        label.textContent = names[d];
         heat.appendChild(label);
         for (let h = 0; h < 24; h++) {
           const value = baseAgg.heatmap[d][h];
@@ -12391,10 +13444,10 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
             const pct = Math.max(22, Math.round(value / Math.max(1, maxHeat) * 100));
             cell.style.background = `color-mix(in srgb, var(--accent) ${pct}%, transparent)`;
           }
-          const slotLabel = `${DAY_NAMES[d]} ${String(h).padStart(2, "0")}:00`;
+          const slotLabel = `${names[d]} ${String(h).padStart(2, "0")}:00`;
           cell.dataset.focusKey = `heat:${d}:${h}`;
-          cell.title = `${slotLabel} \xB7 ${value} uso${value === 1 ? "" : "s"}`;
-          cell.setAttribute("aria-label", `${slotLabel}: ${value} uso${value === 1 ? "" : "s"}. Toca para filtrar.`);
+          cell.title = t("usage.cellTitle", { slot: slotLabel, count: value });
+          cell.setAttribute("aria-label", t("usage.cellAria", { slot: slotLabel, count: value }));
           cell.setAttribute("aria-pressed", String(Boolean(selected)));
           if (value) {
             cell.addEventListener("click", () => {
@@ -12423,13 +13476,13 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
       heatBox.appendChild(heatWrap);
       const legend = document.createElement("div");
       legend.className = "heat-legend";
-      legend.textContent = "Menos ";
+      legend.textContent = t("usage.less");
       for (const pct of [14, 40, 70, 100]) {
         const sw = document.createElement("i");
         sw.style.background = `color-mix(in srgb, var(--accent) ${pct}%, transparent)`;
         legend.appendChild(sw);
       }
-      legend.append(document.createTextNode(" M\xE1s"));
+      legend.append(document.createTextNode(t("usage.more")));
       heatBox.appendChild(legend);
       const heatFoot = document.createElement("div");
       heatFoot.className = "hint";
@@ -12440,12 +13493,12 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
       const trendBox = document.createElement("div");
       trendBox.className = "usage-box";
       const trendTitle = document.createElement("h3");
-      trendTitle.textContent = baseAgg.rangeDays > baseAgg.trend.length ? `Tendencia \xB7 \xFAltimos ${baseAgg.trend.length} d\xEDas (del periodo de ${baseAgg.rangeDays})` : `Tendencia \xB7 \xFAltimos ${baseAgg.trend.length} d\xEDas`;
+      trendTitle.textContent = baseAgg.rangeDays > baseAgg.trend.length ? t("usage.trendTitleLong", { shown: baseAgg.trend.length, days: baseAgg.rangeDays }) : t("usage.trendTitle", { days: baseAgg.trend.length });
       trendBox.appendChild(trendTitle);
       const trendHint = document.createElement("div");
       trendHint.className = "hint";
       trendHint.style.marginBottom = "4px";
-      trendHint.textContent = "Toca un d\xEDa para filtrar el uso por fecha.";
+      trendHint.textContent = t("usage.trendHint");
       trendBox.appendChild(trendHint);
       const trend = document.createElement("div");
       trend.className = "trend";
@@ -12465,8 +13518,8 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
         const selected = state2.usageDay === point.day;
         col.className = `trend-col${point.count === maxTrend && point.count > 0 ? " is-peak" : ""}${selected ? " selected" : ""}`;
         col.dataset.focusKey = `trend:${point.day}`;
-        col.title = `${point.day} \xB7 ${point.count} uso${point.count === 1 ? "" : "s"}`;
-        col.setAttribute("aria-label", `${point.day}: ${point.count} uso${point.count === 1 ? "" : "s"}. Toca para filtrar por d\xEDa.`);
+        col.title = t("usage.trendColTitle", { day: point.day, count: point.count });
+        col.setAttribute("aria-label", t("usage.trendColAria", { day: point.day, count: point.count }));
         col.setAttribute("aria-pressed", String(selected));
         if (point.count > 0) {
           col.addEventListener("click", () => {
@@ -12493,7 +13546,7 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
       const trendFoot = document.createElement("div");
       trendFoot.className = "hint";
       trendFoot.style.marginTop = "6px";
-      trendFoot.textContent = peakTrend.count ? `Pico: ${peakTrend.day} (${peakTrend.count} uso${peakTrend.count === 1 ? "" : "s"}) \xB7 Total: ${trendTotal}` : "Sin uso en el periodo.";
+      trendFoot.textContent = peakTrend.count ? t("usage.trendPeak", { day: peakTrend.day, count: peakTrend.count, total: trendTotal }) : t("usage.trendNone");
       trendBox.appendChild(trendFoot);
       rightCol.appendChild(trendBox);
       grid.appendChild(rightCol);
@@ -12502,9 +13555,9 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
     const privacy = document.createElement("details");
     privacy.className = "privacy-note";
     const summary = document.createElement("summary");
-    summary.textContent = "Privacidad y retenci\xF3n";
+    summary.textContent = t("usage.privacyTitle");
     const p = document.createElement("p");
-    p.textContent = "Historial local en ~/.opencode-skills-bank/usage: solo IDs de skill, hora, proyecto, sesi\xF3n y origen; nunca prompts ni contenido. Retenci\xF3n: 90 d\xEDas. El historial anterior se importa con \xABImportar historial\xBB.";
+    p.textContent = t("usage.privacyBody");
     privacy.append(summary, p);
     els2.usageContent.appendChild(privacy);
   }
@@ -12560,6 +13613,7 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
   function getElements() {
     return {
       project: document.querySelector("#project"),
+      langSelect: document.querySelector("#langSelect"),
       helpBtn: document.querySelector("#helpBtn"),
       helpClose: document.querySelector("#helpClose"),
       bankBtn: document.querySelector("#bankBtn"),
@@ -12701,6 +13755,8 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
     importing: false,
     importPreview: null,
     importBusy: false,
+    importBusyAction: null,
+    language: "auto",
     undo: null,
     toastTimer: null,
     toastActionHandler: null
@@ -12725,7 +13781,8 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
         sort: state.sort,
         selectedId: state.selectedId,
         usageRange: state.usageRange,
-        usageScope: state.usageScope
+        usageScope: state.usageScope,
+        language: state.language
       }).catch(() => {
       });
     }, 250);
@@ -12769,19 +13826,18 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
       await loadUsageRaw();
       showToast(
         app,
-        `Historial importado: ${data.imported} eventos de ${data.allowedSkills ?? "todas las"} skills del banco.`,
+        t("history.imported", {
+          imported: data.imported,
+          allowed: data.allowedSkills ?? t("history.allSkills")
+        }),
         "success"
       );
     } catch (error) {
       const code = error && typeof error === "object" ? error.code : "";
       if (code === "NO_SERVICE") {
-        showToast(
-          app,
-          "El servicio local no est\xE1 aprobado o no est\xE1 disponible. Activa el permiso \xABEjecutar un servicio local\xBB en Settings \u2192 Extensions.",
-          "error"
-        );
+        showToast(app, t("history.noService"), "error");
       } else {
-        showToast(app, `No se pudo importar el historial: ${errorText2(error)}`, "error");
+        showToast(app, t("history.importFailed", { error: errorText2(error) }), "error");
       }
     } finally {
       state.importing = false;
@@ -12790,18 +13846,18 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
   }
   async function clearUsageHistory() {
     const ok = await confirmAction(app, {
-      title: "\xBFBorrar el historial de uso?",
-      body: "Se eliminar\xE1n los registros locales de uso de los \xFAltimos 90 d\xEDas.\nNo afecta a tus skills ni a su configuraci\xF3n.",
-      confirmLabel: "Borrar historial",
+      title: t("usage.clearTitle"),
+      body: t("usage.clearBody"),
+      confirmLabel: t("usage.clearConfirm"),
       danger: true
     });
     if (!ok) return;
     try {
       await clearUsageEvents(host);
       await loadUsageRaw();
-      showToast(app, "Historial de uso borrado.", "info");
+      showToast(app, t("usage.cleared"), "info");
     } catch (error) {
-      setError(app, errorText2(error), { title: "No se pudo borrar el historial de uso" });
+      setError(app, errorText2(error), { title: t("usage.clearErrorTitle") });
     }
     renderAll(app);
   }
@@ -12834,7 +13890,6 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
         state.configPath = projectConfig.path;
         state.configText = projectConfig.text;
         state.config = projectConfig.config;
-        state.active = activeFromConfig(projectConfig.config);
         state.managedExternal = await loadConsent(host, state.directory);
         try {
           state.discovered = await discoverProjectSkills(host, {
@@ -12843,11 +13898,18 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
             bankSkillIds: new Set(state.skills.map((s) => s.id)),
             directory: state.directory
           });
-          for (const skill of state.discovered.matched) {
-            if (skillEffect(projectConfig.config, skill.id) === null) state.active.add(skill.id);
-          }
         } catch {
           state.discovered = { external: [], matched: [], unreadable: [] };
+        }
+        state.active = activeFromConfig(projectConfig.config, [
+          ...state.skills.map((s) => s.id),
+          ...state.managedExternal
+        ]);
+        for (const skill of state.discovered.matched) {
+          if (skillEffect(projectConfig.config, skill.id) === null) state.active.add(skill.id);
+        }
+        for (const id of state.managedExternal) {
+          if (skillEffect(projectConfig.config, id) === null) state.active.delete(id);
         }
       } else {
         state.active = /* @__PURE__ */ new Set();
@@ -12868,7 +13930,7 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
       if (state.selectedId) void loadPreview(state.selectedId);
     } catch (error) {
       setError(app, errorText2(error), {
-        title: "No se pudo cargar el banco o la configuraci\xF3n",
+        title: t("error.loadTitle"),
         onRetry: () => void loadAll()
       });
     } finally {
@@ -12893,10 +13955,10 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
         return;
       }
       const info = await host.stat(`${next}/skills`);
-      if (info.kind !== "directory") throw new Error(`No existe la carpeta ${next}/skills`);
+      if (info.kind !== "directory") throw new Error(t("bank.missingSkills", { path: next }));
       await host.storage.set("bankPath", next);
       state.bankPath = next;
-      showToast(app, "Ruta del banco guardada.", "success");
+      showToast(app, t("bank.saved"), "success");
       closePanels(app, false);
       await loadAll();
     } catch (error) {
@@ -12910,7 +13972,7 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
   }
   async function persistActive(nextActive, options = {}) {
     if (!state.directory) {
-      setError(app, "Abre un proyecto para activar skills.", { title: "Sin proyecto abierto" });
+      setError(app, t("error.noProjectBody"), { title: t("error.noProjectTitle") });
       renderAll(app);
       return false;
     }
@@ -12928,7 +13990,10 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
       state.configPath = persisted.path;
       state.configText = persisted.text;
       state.config = persisted.config;
-      state.active = activeFromConfig(persisted.config);
+      state.active = activeFromConfig(persisted.config, [
+        ...state.skills.map((s) => s.id),
+        ...managed
+      ]);
       if (options.managedOverride) {
         state.managedExternal = new Set(managed);
         await saveConsent(host, state.directory, state.managedExternal);
@@ -12938,10 +14003,10 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
       if (!options.silent) {
         showToast(
           app,
-          `Configuraci\xF3n aplicada: ${count} skill${count === 1 ? "" : "s"} activa${count === 1 ? "" : "s"}.`,
+          t("settings.applied", { count }),
           "success",
           {
-            actionLabel: state.undo ? "Deshacer" : void 0,
+            actionLabel: state.undo ? t("common.undo") : void 0,
             onAction: state.undo ? () => undoActive() : void 0,
             duration: 7e3
           }
@@ -12959,7 +14024,7 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
       state.active = previous;
       state.managedExternal = previousManaged;
       setError(app, errorText2(error), {
-        title: "No se pudo guardar la configuraci\xF3n del proyecto. No se aplic\xF3 ning\xFAn cambio."
+        title: t("error.saveConfig")
       });
       return false;
     } finally {
@@ -12982,20 +14047,16 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
     }
     const changed = visible.some((skill) => state.active.has(skill.id) !== active2);
     if (!changed) {
-      showToast(
-        app,
-        active2 ? "Todas las skills visibles ya est\xE1n activas." : "Todas las skills visibles ya est\xE1n inactivas.",
-        "info"
-      );
+      showToast(app, active2 ? t("visible.alreadyActive") : t("visible.alreadyInactive"), "info");
       return;
     }
     const ok = await persistActive(next, { silent: true });
     if (ok) {
       showToast(
         app,
-        `${active2 ? "Activadas" : "Desactivadas"} ${visible.length} skill${visible.length === 1 ? "" : "s"} visibles.`,
+        t(active2 ? "visible.activated" : "visible.deactivated", { count: visible.length }),
         "success",
-        { actionLabel: "Deshacer", onAction: () => undoActive(), duration: 7e3 }
+        { actionLabel: t("common.undo"), onAction: () => undoActive(), duration: 7e3 }
       );
     }
   }
@@ -13003,17 +14064,16 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
     const active2 = activeEntries(state);
     if (!active2.length) return;
     const okConfirm = await confirmAction(app, {
-      title: "\xBFDesactivar todas las skills activas?",
-      body: `Se desactivar\xE1n ${active2.length} skill${active2.length === 1 ? "" : "s"} (incluidas las externas gestionadas).
-Coste actual: ${formatTokens(activeTokensFor(active2))} tok/sesi\xF3n.`,
-      confirmLabel: "Desactivar todas",
+      title: t("allDeactivate.title"),
+      body: t("allDeactivate.body", { count: active2.length, tokens: formatTokens(activeTokensFor(active2)) }),
+      confirmLabel: t("allDeactivate.confirm"),
       danger: true
     });
     if (!okConfirm) return;
     const ok = await persistActive(/* @__PURE__ */ new Set(), { silent: true });
     if (ok) {
-      showToast(app, "Todas las skills quedaron inactivas.", "success", {
-        actionLabel: "Deshacer",
+      showToast(app, t("allDeactivate.success"), "success", {
+        actionLabel: t("common.undo"),
         onAction: () => undoActive(),
         duration: 7e3
       });
@@ -13027,7 +14087,7 @@ Coste actual: ${formatTokens(activeTokensFor(active2))} tok/sesi\xF3n.`,
       managedOverride: new Set(snapshot.managed),
       silent: true
     });
-    if (ok) showToast(app, "Cambios deshechos.", "success");
+    if (ok) showToast(app, t("undo.success"), "success");
   }
   async function applyPackage(name, mode) {
     const pkg = state.packages[name];
@@ -13043,7 +14103,7 @@ Coste actual: ${formatTokens(activeTokensFor(active2))} tok/sesi\xF3n.`,
       const removed = currentBankActive.filter((s) => !targetSet.has(s.id));
       const added = state.skills.filter((s) => targetSet.has(s.id) && !state.active.has(s.id));
       if (!removed.length && !added.length) {
-        showToast(app, `El paquete \xAB${name}\xBB ya est\xE1 activo completo.`, "info");
+        showToast(app, t("pkg.alreadyComplete", { name }), "info");
         return;
       }
       const externalActive = managedExternalSkills(state).filter((s) => state.active.has(s.id));
@@ -13051,11 +14111,16 @@ Coste actual: ${formatTokens(activeTokensFor(active2))} tok/sesi\xF3n.`,
       const after = activeTokensFor([...state.skills.filter((s) => targetSet.has(s.id)), ...externalActive]);
       const delta = after - before;
       const okConfirm = await confirmAction(app, {
-        title: `\xBFReemplazar las skills activas del banco por \xAB${name}\xBB?`,
-        body: `Se desactivar\xE1n ${removed.length} skill${removed.length === 1 ? "" : "s"} del banco y se activar\xE1n ${added.length}.
-Coste estimado: ${formatTokens(after)} tok/sesi\xF3n (antes ${formatTokens(before)}; ${delta >= 0 ? "+" : "\u2212"}${formatTokens(Math.abs(delta))}).
-Las skills externas gestionadas no se modifican.`,
-        confirmLabel: "Reemplazar"
+        title: t("pkg.replace.title", { name }),
+        body: t("pkg.replace.body", {
+          removed: removed.length,
+          added: added.length,
+          tokens: formatTokens(after),
+          before: formatTokens(before),
+          delta,
+          absDelta: formatTokens(Math.abs(delta))
+        }),
+        confirmLabel: t("pkg.replace.confirm")
       });
       if (!okConfirm) return;
       next = new Set([...state.active].filter((id) => !bankIds.has(id)));
@@ -13065,8 +14130,8 @@ Las skills externas gestionadas no se modifican.`,
     }
     const ok = await persistActive(next, { silent: true });
     if (ok) {
-      showToast(app, `Paquete \xAB${name}\xBB ${mode === "replace" ? "aplicado" : "sumado"}.`, "success", {
-        actionLabel: "Deshacer",
+      showToast(app, t(mode === "replace" ? "pkg.applied" : "pkg.added", { name }), "success", {
+        actionLabel: t("common.undo"),
         onAction: () => undoActive(),
         duration: 7e3
       });
@@ -13077,8 +14142,8 @@ Las skills externas gestionadas no se modifican.`,
     nextManaged.add(id);
     const ok = await persistActive(new Set(state.active), { managedOverride: nextManaged, silent: true });
     if (ok) {
-      showToast(app, `Gesti\xF3n permitida para \xAB${id}\xBB. Queda inactiva (0 tokens); act\xEDvala con el switch.`, "success", {
-        actionLabel: "Deshacer",
+      showToast(app, t("external.permitToast", { id }), "success", {
+        actionLabel: t("common.undo"),
         onAction: () => undoActive(),
         duration: 7e3
       });
@@ -13086,9 +14151,9 @@ Las skills externas gestionadas no se modifican.`,
   }
   async function revokeExternal(id) {
     const okConfirm = await confirmAction(app, {
-      title: `\xBFDejar de gestionar \xAB${id}\xBB?`,
-      body: "Se quitar\xE1n sus reglas allow/deny y dejar\xE1 de estar activa desde Skills Bank. La skill volver\xE1 a quedar disponible por defecto fuera del control del banco.\nNo se borra ning\xFAn archivo de la skill.",
-      confirmLabel: "Dejar de gestionar",
+      title: t("external.revoke.title", { id }),
+      body: t("external.revoke.body"),
+      confirmLabel: t("external.revoke.confirm"),
       danger: true
     });
     if (!okConfirm) return;
@@ -13102,8 +14167,8 @@ Las skills externas gestionadas no se modifican.`,
       silent: true
     });
     if (ok) {
-      showToast(app, `\xAB${id}\xBB ya no es gestionada por Skills Bank.`, "success", {
-        actionLabel: "Deshacer",
+      showToast(app, t("external.revoke.success", { id }), "success", {
+        actionLabel: t("common.undo"),
         onAction: () => undoActive(),
         duration: 7e3
       });
@@ -13171,20 +14236,16 @@ Las skills externas gestionadas no se modifican.`,
     state.errorRetry = null;
     renderDetail(app);
     try {
-      if (!state.directory) throw new Error("Abre un proyecto y una sesi\xF3n para invocar una skill.");
+      if (!state.directory) throw new Error(t("invoke.noProject"));
       const content = await loadSkillContent(host, state.bankPath, skill.id);
       const { body } = splitFrontmatter(content);
-      const header = `[Skill "${skill.id}" invocada bajo demanda desde el banco personal]
-Directorio base de esta skill: ${state.bankPath}/skills/${skill.id}
-Usa ese directorio como base para cualquier archivo relativo referenciado por la skill.
-
-`;
+      const header = t("invoke.header", { id: skill.id, dir: `${state.bankPath}/skills/${skill.id}` });
       let text = header + body.trim();
       if (text.length > 14e3) {
-        text = header + `Lee y aplica las instrucciones completas de la skill desde:
-${state.bankPath}/skills/${skill.id}/SKILL.md
-
-Resumen/descripcion: ${skill.description}`;
+        text = header + t("invoke.tooLong", {
+          file: `${state.bankPath}/skills/${skill.id}/SKILL.md`,
+          description: skill.description
+        });
       }
       await host.compose({ text, mode: "replace" });
       try {
@@ -13198,9 +14259,9 @@ Resumen/descripcion: ${skill.description}`;
         await loadUsageRaw();
       } catch {
       }
-      showToast(app, `Invocaci\xF3n de \xAB${skill.id}\xBB colocada en el chat. Pulsa enviar para aplicarla.`, "success");
+      showToast(app, t("invoke.toast", { id: skill.id }), "success");
     } catch (error) {
-      setError(app, errorText2(error), { title: "No se pudo invocar la skill" });
+      setError(app, errorText2(error), { title: t("invoke.errorTitle") });
     } finally {
       state.invoking = false;
       renderAll(app);
@@ -13209,15 +14270,15 @@ Resumen/descripcion: ${skill.description}`;
   async function copyId(skill) {
     try {
       await host.writeClipboard(skill.id);
-      showToast(app, `ID copiado: ${skill.id}`, "success");
+      showToast(app, t("copy.idSuccess", { id: skill.id }), "success");
     } catch (error) {
-      showToast(app, `No se pudo copiar: ${errorText2(error)}`, "error");
+      showToast(app, t("copy.idError", { error: errorText2(error) }), "error");
     }
   }
   function openSkillFromUsage(id) {
     const exists = state.skills.some((skill) => skill.id === id);
     if (!exists) {
-      showToast(app, `\xAB${id}\xBB ya no est\xE1 en el banco actual.`, "info");
+      showToast(app, t("usage.skillMissing", { id }), "info");
       return;
     }
     state.selectedId = id;
@@ -13234,31 +14295,41 @@ Resumen/descripcion: ${skill.description}`;
   }
   async function copyUsageReport(agg, scopeLabel, filterLabel) {
     const lines = [
-      "Skills Bank \u2014 Informe de uso",
-      `Periodo: \xFAltimos ${agg.rangeDays} d\xEDas`,
-      `Alcance: ${scopeLabel}`,
-      `Filtro: ${filterLabel || "ninguno"}`,
-      `Invocaciones: ${agg.totalLoads} (${agg.autoCount} auto \xB7 ${agg.manualCount} manual)`,
-      `Tokens estimados por uso: ${formatTokens(agg.ranking.reduce((sum, item) => sum + item.estTokens, 0))}`,
+      t("report.title"),
+      t("report.period", { days: agg.rangeDays }),
+      t("report.scope", { scope: scopeLabel }),
+      t("report.filter", { filter: filterLabel || t("report.none") }),
+      t("report.invocations", { total: agg.totalLoads, auto: agg.autoCount, manual: agg.manualCount }),
+      t("report.tokens", {
+        tokens: formatTokens(agg.ranking.reduce((sum, item) => sum + item.estTokens, 0))
+      }),
       "",
-      "Ranking de uso:"
+      t("report.ranking")
     ];
-    if (!agg.ranking.length) lines.push("  (sin registros en el periodo)");
+    if (!agg.ranking.length) lines.push(t("report.empty"));
     for (const [index, item] of agg.ranking.slice(0, 30).entries()) {
       lines.push(
-        `${index + 1}. ${item.id} \u2014 ${item.total} usos (${item.auto} auto, ${item.manual} manual) \xB7 ${formatTokens(item.estTokens)} tok est. \xB7 \xFAltima ${formatLastUsedForReport(item.lastUsed)}`
+        t("report.line", {
+          index: index + 1,
+          id: item.id,
+          total: item.total,
+          auto: item.auto,
+          manual: item.manual,
+          tokens: formatTokens(item.estTokens),
+          last: formatLastUsedForReport(item.lastUsed)
+        })
       );
     }
-    if (agg.ranking.length > 30) lines.push(`\u2026 y ${agg.ranking.length - 30} skills m\xE1s.`);
+    if (agg.ranking.length > 30) lines.push(t("report.more", { count: agg.ranking.length - 30 }));
     try {
       await host.writeClipboard(lines.join("\n"));
-      showToast(app, "Informe de uso copiado al portapapeles.", "success");
+      showToast(app, t("report.copied"), "success");
     } catch (error) {
-      showToast(app, `No se pudo copiar el informe: ${errorText2(error)}`, "error");
+      showToast(app, t("report.copyError", { error: errorText2(error) }), "error");
     }
   }
   function formatLastUsedForReport(ts) {
-    if (!ts) return "nunca";
+    if (!ts) return t("time.never");
     const date = new Date(ts);
     return Number.isNaN(date.getTime()) ? "\u2014" : date.toLocaleString();
   }
@@ -13279,22 +14350,24 @@ Resumen/descripcion: ${skill.description}`;
     const mode = els.importMode.value;
     showImportError(app, "");
     if (!sourcePath) {
-      showImportError(app, "Indica la ruta de la carpeta de la skill o de su SKILL.md.");
+      showImportError(app, t("import.sourceRequired"));
       els.importSource.focus();
-      els.importConfirmBtn.disabled = true;
+      state.importPreview = null;
+      syncImportControls(app);
       return null;
     }
     const looksAbsolute = /^(?:[A-Za-z]:[\\/]|\\\\|\/|~[\\/])/.test(sourcePath);
     if (!state.directory && !looksAbsolute) {
-      showImportError(app, "Sin proyecto abierto indica una ruta absoluta o que empiece por ~/ (no se pueden resolver rutas relativas).");
+      showImportError(app, t("import.relativeNeedsProject"));
       els.importSource.focus();
-      els.importConfirmBtn.disabled = true;
+      state.importPreview = null;
+      syncImportControls(app);
       return null;
     }
     state.importBusy = true;
-    els.importInspectBtn.disabled = true;
-    els.importConfirmBtn.disabled = true;
-    els.importInspectBtn.textContent = "Revisando\u2026";
+    state.importBusyAction = "inspect";
+    state.importPreview = null;
+    syncImportControls(app);
     try {
       const preview = await inspectSkillViaService(host, {
         directory: state.directory,
@@ -13305,10 +14378,8 @@ Resumen/descripcion: ${skill.description}`;
       state.importPreview = preview;
       renderImportPreview(app, preview);
       if (mode === "move" && !preview.canMove) {
-        showImportError(app, preview.moveReason || "No se puede mover esta skill; usa Solo copiar.");
-        return preview;
+        showImportError(app, importMoveReason(preview.moveReason) || t("import.moveUnavailable"));
       }
-      els.importConfirmBtn.disabled = false;
       return preview;
     } catch (error) {
       state.importPreview = null;
@@ -13317,8 +14388,8 @@ Resumen/descripcion: ${skill.description}`;
       return null;
     } finally {
       state.importBusy = false;
-      els.importInspectBtn.disabled = false;
-      els.importInspectBtn.textContent = "Revisar";
+      state.importBusyAction = null;
+      syncImportControls(app);
     }
   }
   async function importSkillFromBank() {
@@ -13329,26 +14400,28 @@ Resumen/descripcion: ${skill.description}`;
     if (!preview) return;
     if (mode === "move" && !preview.canMove) return;
     const wasActive = state.skills.some((skill) => skill.id === preview.id) ? state.active.has(preview.id) : state.discovered.external.some((skill) => skill.id === preview.id) ? state.managedExternal.has(preview.id) ? state.active.has(preview.id) : true : false;
-    const actionLabel = preview.targetExists ? "Reemplazar" : mode === "move" ? "Mover al banco" : "Importar al banco";
+    const actionLabel = preview.targetExists ? t("import.actionReplace") : mode === "move" ? t("import.actionMove") : t("import.actionImport");
     const lines = [
-      `Origen: ${preview.sourceDir || sourcePath}`,
-      `Destino: ${preview.targetPath}`,
-      `Modo: ${mode === "move" ? "Mover y quitar el origen tras verificar la copia" : "Solo copiar (el origen se conserva)"}`,
-      `Contenido: ${preview.filesCount} archivo${preview.filesCount === 1 ? "" : "s"} \xB7 ${formatBytes(preview.totalBytes)}`,
-      `Licencia detectada: ${preview.license}${preview.licenseFiles.length ? ` (${preview.licenseFiles.join(", ")})` : ""}`
+      t("import.confirmOrigin", { value: preview.sourceDir || sourcePath }),
+      t("import.confirmTarget", { value: preview.targetPath }),
+      t("import.confirmMode", { value: mode === "move" ? t("import.modeMoveLong") : t("import.modeCopyLong") }),
+      t("import.confirmContent", { count: preview.filesCount, size: formatBytes(preview.totalBytes) }),
+      t("import.confirmLicense", {
+        value: `${preview.license}${preview.licenseFiles.length ? ` (${preview.licenseFiles.join(", ")})` : ""}`
+      })
     ];
-    if (preview.targetExists) lines.push("Ya existe una skill con ese ID: se guardar\xE1 un backup en .backups antes de reemplazarla.");
-    if (mode === "move" && preview.outsideProject) lines.push("El origen est\xE1 fuera del proyecto actual: la carpeta original se eliminar\xE1 tras verificar la copia.");
+    if (preview.targetExists) lines.push(t("import.existingBackup"));
+    if (mode === "move" && preview.outsideProject) lines.push(t("import.outsideProject"));
     const okConfirm = await confirmAction(app, {
-      title: preview.targetExists ? `\xBFReemplazar \xAB${preview.id}\xBB en el banco?` : `\xBFImportar \xAB${preview.id}\xBB al banco?`,
+      title: preview.targetExists ? t("import.replaceTitle", { id: preview.id }) : t("import.importTitle", { id: preview.id }),
       body: lines.join("\n"),
       confirmLabel: actionLabel,
       danger: mode === "move" || preview.targetExists
     });
     if (!okConfirm) return;
     state.importBusy = true;
-    els.importConfirmBtn.disabled = true;
-    els.importConfirmBtn.textContent = "Importando\u2026";
+    state.importBusyAction = "import";
+    syncImportControls(app);
     try {
       let result = await importSkillViaService(host, {
         directory: state.directory,
@@ -13360,10 +14433,9 @@ Resumen/descripcion: ${skill.description}`;
       });
       if (!result.ok && result.code === "conflict") {
         const overwrite = await confirmAction(app, {
-          title: `\xBFReemplazar \xAB${preview.id}\xBB?`,
-          body: `Ya existe una skill \xAB${preview.id}\xBB en el banco.
-Se guardar\xE1 una copia de seguridad en .backups antes de reemplazarla y no se puede deshacer desde el panel.`,
-          confirmLabel: "Reemplazar",
+          title: t("import.conflictTitle", { id: preview.id }),
+          body: t("import.conflictBody", { id: preview.id }),
+          confirmLabel: t("import.actionReplace"),
           danger: true
         });
         if (!overwrite) return;
@@ -13376,7 +14448,7 @@ Se guardar\xE1 una copia de seguridad en .backups antes de reemplazarla y no se 
           overwrite: true
         });
       }
-      if (!result.ok) throw new Error(result.error || "No se pudo importar la skill al banco.");
+      if (!result.ok) throw new Error(result.error || t("import.failed"));
       try {
         await registerImportedSkill(host, state.bankPath, result);
       } catch (catalogError) {
@@ -13388,9 +14460,7 @@ Se guardar\xE1 una copia de seguridad en .backups antes de reemplazarla y no se 
           });
         } catch {
         }
-        throw new Error(
-          `No se pudo registrar la skill en catalog.json; se revirti\xF3 la copia en el banco: ${errorText2(catalogError)}`
-        );
+        throw new Error(t("import.catalogRollback", { error: errorText2(catalogError) }));
       }
       let moveWarning = "";
       if (mode === "move") {
@@ -13399,15 +14469,16 @@ Se guardar\xE1 una copia de seguridad en .backups antes de reemplazarla y no se 
             directory: state.directory,
             sourcePath,
             bankPath: state.bankPath,
+            id: result.id,
             expectedChecksum: result.checksum
           });
-          if (!removed.ok) throw new Error(removed.error || "No se pudo quitar el origen.");
+          if (!removed.ok) throw new Error(removed.error || t("import.rollbackReason"));
           result.removedSource = true;
         } catch (removeError) {
-          moveWarning = ` La skill qued\xF3 en el banco, pero no se pudo quitar el origen: ${errorText2(removeError)}`;
+          moveWarning = t("import.moveWarning", { error: errorText2(removeError) });
         }
       }
-      els.importDialog.close();
+      if (els.importDialog.open) els.importDialog.close();
       await loadAll();
       if (wasActive && state.directory && state.skills.some((skill) => skill.id === result.id) && !state.active.has(result.id)) {
         await persistActive(new Set(state.active).add(result.id), { silent: true });
@@ -13415,9 +14486,13 @@ Se guardar\xE1 una copia de seguridad en .backups antes de reemplazarla y no se 
       state.selectedId = result.id;
       saveUiState();
       renderAll(app);
+      const backupSuffix = result.backupPath ? t("import.backupSuffix") : "";
       showToast(
         app,
-        moveWarning ? `Skill \xAB${result.id}\xBB copiada al banco.${moveWarning}` : `Skill \xAB${result.id}\xBB ${mode === "move" ? "movida" : "copiada"} al banco${result.backupPath ? " (con backup de la versi\xF3n anterior)" : ""}.`,
+        moveWarning ? t("import.successWarning", { id: result.id, warning: moveWarning }) : t(mode === "move" ? "import.successMoved" : "import.successCopied", {
+          id: result.id,
+          backup: backupSuffix
+        }),
         moveWarning ? "info" : "success",
         moveWarning ? { duration: 9e3 } : void 0
       );
@@ -13425,10 +14500,20 @@ Se guardar\xE1 una copia de seguridad en .backups antes de reemplazarla y no se 
       showImportError(app, errorText2(error));
     } finally {
       state.importBusy = false;
-      els.importConfirmBtn.disabled = false;
-      els.importConfirmBtn.textContent = "Importar al banco";
+      state.importBusyAction = null;
+      syncImportControls(app);
       renderAll(app);
     }
+  }
+  function refreshProjectLabel() {
+    const directory = state.directory;
+    els.project.title = directory || "";
+    if (!directory) {
+      els.project.textContent = t("project.none");
+      return;
+    }
+    const parts = directory.replace(/[\\/]+$/, "").split(/[\\/]/);
+    els.project.textContent = parts[parts.length - 1] || directory;
   }
   function updateLayout(surface) {
     state.surface = surface || state.surface;
@@ -13526,21 +14611,39 @@ Se guardar\xE1 una copia de seguridad en .backups antes de reemplazarla y no se 
   });
   els.undoBtn.addEventListener("click", () => void undoActive());
   els.closeDetail.addEventListener("click", closeDetail);
-  els.importCancelBtn.addEventListener("click", () => els.importDialog.close());
+  els.langSelect.addEventListener("change", () => {
+    state.language = ["auto", "es", "en"].includes(els.langSelect.value) ? els.langSelect.value : "auto";
+    setLanguage(state.language);
+    applyStaticTranslations();
+    refreshProjectLabel();
+    if (state.importPreview) renderImportPreview(app, state.importPreview);
+    syncImportControls(app);
+    saveUiState();
+    renderAll(app);
+  });
+  els.importCancelBtn.addEventListener("click", () => {
+    if (state.importBusy) return;
+    els.importDialog.close();
+  });
   els.importInspectBtn.addEventListener("click", () => void inspectImportPreview());
   els.importConfirmBtn.addEventListener("click", () => void importSkillFromBank());
   for (const el2 of [els.importSource, els.importId, els.importMode]) {
     const reset = () => {
+      if (state.importBusy) return;
       state.importPreview = null;
-      els.importConfirmBtn.disabled = true;
       showImportError(app, "");
+      syncImportControls(app);
     };
     el2.addEventListener("input", reset);
     el2.addEventListener("change", reset);
   }
+  els.importDialog.addEventListener("cancel", (event) => {
+    if (state.importBusy) event.preventDefault();
+  });
   els.importDialog.addEventListener("close", () => {
     state.importPreview = null;
     showImportError(app, "");
+    syncImportControls(app);
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
@@ -13598,26 +14701,24 @@ Se guardar\xE1 una copia de seguridad en .backups antes de reemplazarla y no se 
           if (typeof saved.selectedId === "string" || saved.selectedId === null) state.selectedId = saved.selectedId;
           if ([7, 30, 90, 180, 365].includes(Number(saved.usageRange))) state.usageRange = Number(saved.usageRange);
           if (["project", "all"].includes(saved.usageScope)) state.usageScope = saved.usageScope;
+          if (["auto", "es", "en"].includes(saved.language)) state.language = saved.language;
           els.search.value = state.query;
         }
       } catch {
       }
+      setLanguage(state.language);
+      els.langSelect.value = state.language;
+      applyStaticTranslations();
+      refreshProjectLabel();
     }
     await loadAll();
   }
   host.onReady((ctx) => {
     applyHostReady(ctx, document.documentElement);
     updateLayout(ctx.surface);
-    els.project.textContent = ctx.directory || "Sin proyecto abierto";
-    els.project.title = ctx.directory || "";
     const changed = state.directory !== ctx.directory;
     state.directory = ctx.directory;
-    if (ctx.directory) {
-      const parts = ctx.directory.replace(/[\\/]+$/, "").split(/[\\/]/);
-      els.project.textContent = parts[parts.length - 1] || ctx.directory;
-    } else {
-      els.project.textContent = "Sin proyecto abierto";
-    }
+    refreshProjectLabel();
     if (changed || !state.initialized) {
       state.initialized = true;
       state.detailOpen = false;
@@ -13639,5 +14740,8 @@ Se guardar\xE1 una copia de seguridad en .backups antes de reemplazarla y no se 
     if (state.usageEvents.length !== previousCount || last !== previousLast) renderAll(app);
   }, 15e3);
   updateLayout("page");
+  setLanguage(state.language);
+  els.langSelect.value = state.language;
+  applyStaticTranslations();
   renderAll(app);
 })();

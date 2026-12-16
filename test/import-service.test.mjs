@@ -122,9 +122,23 @@ test("move is two-phase: import copies only, finalize removes source after check
           directory: f.project,
           sourcePath: ".opencode/skills/local-helper",
           bankPath: f.bank,
+          id: "local-helper",
           expectedChecksum: "checksum-distinto",
         }),
-      /cambió después de la copia/,
+      /checksum esperado|cambies|64/i,
+    );
+    assert.equal(fs.existsSync(f.source), true);
+
+    assert.throws(
+      () =>
+        removeSkillSource({
+          directory: f.project,
+          sourcePath: ".opencode/skills/local-helper",
+          bankPath: f.bank,
+          id: "local-helper",
+          expectedChecksum: "a".repeat(64),
+        }),
+      /no coincide con el checksum esperado/,
     );
     assert.equal(fs.existsSync(f.source), true);
 
@@ -132,6 +146,7 @@ test("move is two-phase: import copies only, finalize removes source after check
       directory: f.project,
       sourcePath: ".opencode/skills/local-helper",
       bankPath: f.bank,
+      id: "local-helper",
       expectedChecksum: result.checksum,
     });
     assert.equal(removed.removedSource, true);
@@ -205,6 +220,104 @@ test("rejects invalid ids and supports flat markdown skills", () => {
     assert.equal(flat.ok, true);
     assert.equal(flat.id, "flat-skill");
     assert.equal(fs.existsSync(path.join(f.bank, "skills", "flat-skill", "SKILL.md")), true);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("scanProjectSkills reads JSONC with comments and trailing commas via jsonc-parser", () => {
+  const f = fixture();
+  try {
+    write(
+      path.join(f.project, ".opencode", "opencode.jsonc"),
+      `{
+  // "skills": ["./fake-commented"]
+  "skills": [
+    "./team-skills", // comentario con "skills": [] y comillas
+    "./other-skills",
+  ],
+}
+`,
+    );
+    write(
+      path.join(f.project, "team-skills", "team-one", "SKILL.md"),
+      "---\nname: team-one\ndescription: Skill de equipo\n---\nBody\n",
+    );
+    write(
+      path.join(f.project, "other-skills", "other-one", "SKILL.md"),
+      "---\nname: other-one\ndescription: Otra skill\n---\nBody\n",
+    );
+    const result = scanProjectSkills(f.project);
+    const ids = result.skills.map((s) => s.id);
+    assert.ok(ids.includes("local-helper"));
+    assert.ok(ids.includes("team-one"));
+    assert.ok(ids.includes("other-one"));
+    assert.ok(!ids.includes("fake-commented"));
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("replacing a skill restores the previous version if the final rename fails", () => {
+  const f = fixture();
+  try {
+    importSkillToBank({ directory: f.project, sourcePath: ".opencode/skills/local-helper", bankPath: f.bank, mode: "copy" });
+    write(path.join(f.source, "SKILL.md"), "---\nname: local-helper\ndescription: Versión nueva\nlicense: MIT\n---\nNueva\n");
+    const originalRename = fs.renameSync;
+    let failedOnce = false;
+    fs.renameSync = (from, to) => {
+      if (!failedOnce && String(from).includes(".import-") && String(to).endsWith(path.join("skills", "local-helper"))) {
+        failedOnce = true;
+        throw new Error("rename simulado");
+      }
+      return originalRename(from, to);
+    };
+    try {
+      assert.throws(
+        () =>
+          importSkillToBank({
+            directory: f.project,
+            sourcePath: ".opencode/skills/local-helper",
+            bankPath: f.bank,
+            mode: "copy",
+            overwrite: true,
+          }),
+        /rename simulado/,
+      );
+    } finally {
+      fs.renameSync = originalRename;
+    }
+    assert.match(fs.readFileSync(path.join(f.bank, "skills", "local-helper", "SKILL.md"), "utf8"), /Ayuda local/);
+    const leftovers = fs.readdirSync(path.join(f.bank, "skills")).filter((name) => name.startsWith(".import-"));
+    assert.deepEqual(leftovers, []);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("registerImportedSkill rejects a corrupt existing catalog without overwriting it", async () => {
+  const f = fixture();
+  try {
+    const result = importSkillToBank({
+      directory: f.project,
+      sourcePath: ".opencode/skills/local-helper",
+      bankPath: f.bank,
+      mode: "copy",
+    });
+    const corrupt = '{ "skills": { "alpha": ';
+    const store = { content: corrupt, writes: 0 };
+    const host = {
+      async readFile() {
+        return { content: store.content };
+      },
+      async writeFile(_path, content) {
+        store.writes += 1;
+        store.content = content;
+      },
+    };
+    await assert.rejects(() => registerImportedSkill(host, f.bank, result), /catalog\.json/);
+    assert.equal(store.writes, 0);
+    assert.equal(store.content, corrupt);
   } finally {
     fs.rmSync(f.root, { recursive: true, force: true });
   }

@@ -1,8 +1,37 @@
 import { formatBytes, formatTokens } from "./format.js";
+import { t } from "./i18n.js";
+
+const MOVE_REASON_KEYS = new Map([
+  ["El origen es o pasa por un enlace/junction; solo se permite copiar.", "import.moveReasonLink"],
+  ["No se puede mover una raíz de disco.", "import.moveReasonRoot"],
+  ["No se pudo verificar la ruta real del origen; usa Solo copiar.", "import.moveReasonUnverified"],
+]);
+
+export function importMoveReason(reason) {
+  return MOVE_REASON_KEYS.get(reason) ? t(MOVE_REASON_KEYS.get(reason)) : reason;
+}
+
+export function syncImportControls(app) {
+  const { els, state } = app;
+  const busy = Boolean(state.importBusy);
+  const phase = state.importBusyAction || "";
+  const preview = state.importPreview;
+  const moveBlocked = Boolean(preview && els.importMode.value === "move" && !preview.canMove);
+  els.importCancelBtn.disabled = busy;
+  els.importSource.disabled = busy;
+  els.importId.disabled = busy;
+  els.importMode.disabled = busy;
+  els.importInspectBtn.disabled = busy;
+  els.importInspectBtn.textContent = busy && phase === "inspect" ? t("import.reviewing") : t("import.review");
+  els.importConfirmBtn.disabled = busy || !preview || moveBlocked;
+  els.importConfirmBtn.textContent = busy && phase === "import" ? t("import.importing") : t("import.confirm");
+}
 
 export function resetImportForm(app, prefill = {}) {
   const { els, state } = app;
   state.importPreview = null;
+  state.importBusy = false;
+  state.importBusyAction = null;
   els.importSource.value = prefill.sourcePath || "";
   els.importId.value = prefill.id || "";
   els.importMode.value = prefill.mode === "move" ? "move" : "copy";
@@ -10,10 +39,7 @@ export function resetImportForm(app, prefill = {}) {
   els.importPreview.innerHTML = "";
   els.importError.hidden = true;
   els.importError.textContent = "";
-  els.importInspectBtn.disabled = false;
-  els.importInspectBtn.textContent = "Revisar";
-  els.importConfirmBtn.disabled = true;
-  els.importConfirmBtn.textContent = "Importar al banco";
+  syncImportControls(app);
 }
 
 export function showImportError(app, message) {
@@ -35,30 +61,37 @@ export function renderImportPreview(app, preview) {
     dd.textContent = value;
     dl.append(dt, dd);
   };
-  addRow("ID destino", preview.id, true);
-  addRow("Origen", preview.sourceDir || preview.sourceInput, true);
-  addRow("Destino", preview.targetPath, true);
-  addRow("Contenido", `${preview.filesCount} archivo${preview.filesCount === 1 ? "" : "s"} · ${formatBytes(preview.totalBytes)}`);
-  addRow("Licencia", `${preview.license}${preview.licenseFiles.length ? ` · ${preview.licenseFiles.join(", ")}` : ""}`);
-  if (preview.description) addRow("Descripción", preview.description);
-  addRow("Coste estimado", `${formatTokens(preview.descriptionTokens)} tok/sesión`);
-  if (preview.targetExists) addRow("Conflicto", "Ya existe una skill con ese ID; se pedirá confirmación para reemplazarla con backup.");
+  addRow(t("import.previewId"), preview.id, true);
+  addRow(t("import.previewOrigin"), preview.sourceDir || preview.sourceInput, true);
+  addRow(t("import.previewTarget"), preview.targetPath, true);
+  addRow(
+    t("import.previewContent"),
+    t("import.filesCount", { count: preview.filesCount, size: formatBytes(preview.totalBytes) }),
+  );
+  addRow(
+    t("import.previewLicense"),
+    `${preview.license}${preview.licenseFiles.length ? ` · ${preview.licenseFiles.join(", ")}` : ""}`,
+  );
+  if (preview.description) addRow(t("import.previewDescription"), preview.description);
+  addRow(t("import.previewCost"), t("project.tokenPerSession", { tokens: formatTokens(preview.descriptionTokens) }));
+  if (preview.targetExists) addRow(t("import.previewConflict"), t("import.previewConflictText"));
   if (preview.canMove) {
     addRow(
-      "Mover y quitar",
-      preview.outsideProject
-        ? "Disponible: el origen está fuera del proyecto y se eliminará la carpeta original tras verificar la copia."
-        : "Disponible: se copiará y se eliminará la carpeta original del proyecto tras verificar la copia.",
+      t("import.previewMove"),
+      preview.outsideProject ? t("import.previewMoveOutside") : t("import.previewMoveInside"),
     );
   } else {
-    addRow("Mover y quitar", `No disponible: ${preview.moveReason}`);
+    addRow(t("import.previewMove"), t("import.previewMoveUnavailable", { reason: importMoveReason(preview.moveReason) }));
   }
   els.importPreview.appendChild(dl);
   if (preview.fileSample.length) {
     const sample = document.createElement("div");
     sample.className = "hint";
     sample.style.marginTop = "6px";
-    sample.textContent = `Archivos: ${preview.fileSample.join(", ")}${preview.filesCount > preview.fileSample.length ? "…" : ""}`;
+    sample.textContent = t("import.previewFiles", {
+      files: preview.fileSample.join(", "),
+      more: preview.filesCount > preview.fileSample.length ? "…" : "",
+    });
     els.importPreview.appendChild(sample);
   }
 }

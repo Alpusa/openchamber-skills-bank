@@ -14,9 +14,15 @@ export function defaultDbPath() {
   return path.join(os.homedir(), ".local", "share", "opencode", "opencode.db");
 }
 
-function bankSkillIds(bankDir) {
+function message(lang, es, en) {
+  return lang === "en" ? en : es;
+}
+
+function bankSkillIds(bankDir, lang = "es") {
   const skillsDir = path.join(bankDir, "skills");
-  if (!fs.existsSync(skillsDir)) throw new Error(`No existe la carpeta de skills del banco: ${skillsDir}`);
+  if (!fs.existsSync(skillsDir)) {
+    throw new Error(message(lang, `No existe la carpeta de skills del banco: ${skillsDir}`, `Bank skills folder does not exist: ${skillsDir}`));
+  }
   return new Set(
     fs
       .readdirSync(skillsDir, { withFileTypes: true })
@@ -47,9 +53,12 @@ export async function runBackfill(options = {}) {
   const outPath = expandHome(
     options.outPath || path.join(os.homedir(), ".opencode-skills-bank", "usage", "events-backfill.jsonl"),
   );
-  if (!fs.existsSync(dbPath)) throw new Error(`No se encontró la base de OpenCode: ${dbPath}`);
+  const lang = options.lang === "en" ? "en" : "es";
+  if (!fs.existsSync(dbPath)) {
+    throw new Error(message(lang, `No se encontró la base de OpenCode: ${dbPath}`, `OpenCode database not found: ${dbPath}`));
+  }
 
-  const allowed = options.allSkills ? null : bankSkillIds(bankDir);
+  const allowed = options.allSkills ? null : bankSkillIds(bankDir, lang);
   const { DatabaseSync } = await import("node:sqlite");
   const db = new DatabaseSync(dbPath, { readOnly: true });
   const events = new Map();

@@ -1,6 +1,7 @@
 export function getElements() {
   return {
   project: document.querySelector("#project"),
+  langSelect: document.querySelector("#langSelect"),
   helpBtn: document.querySelector("#helpBtn"),
   helpClose: document.querySelector("#helpClose"),
   bankBtn: document.querySelector("#bankBtn"),

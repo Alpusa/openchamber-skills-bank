@@ -93,3 +93,33 @@ test("applyConfigEdits keeps comments and unrelated keys, and is idempotent", ()
 test("invalid JSONC is rejected instead of overwritten", () => {
   assert.throws(() => parseConfigText("{ esto no es jsonc"), /JSONC válido/);
 });
+
+test("activeFromConfig evaluates wildcard rules for known skill IDs", () => {
+  const config = {
+    permissions: [
+      { action: "skill", resource: "*", effect: "deny" },
+      { action: "skill", resource: "flutter-*", effect: "allow" },
+      { action: "skill", resource: "archify", effect: "allow" },
+    ],
+  };
+  assert.deepEqual([...activeFromConfig(config, ["flutter-code-auditor", "archify"])].sort(), [
+    "archify",
+    "flutter-code-auditor",
+  ]);
+  assert.equal(activeFromConfig(config, ["movicom"]).has("movicom"), false);
+
+  const allowAll = {
+    permissions: [
+      { action: "skill", resource: "*", effect: "allow" },
+      { action: "skill", resource: "danger-*", effect: "deny" },
+    ],
+  };
+  const active = activeFromConfig(allowAll, ["alpha", "danger-zone"]);
+  assert.equal(active.has("alpha"), true);
+  assert.equal(active.has("danger-zone"), false);
+  assert.equal(packActiveWithoutIds(allowAll).size, 0);
+});
+
+function packActiveWithoutIds(config) {
+  return activeFromConfig(config);
+}

@@ -1,141 +1,148 @@
 # OpenChamber Skills Bank
 
-Extensión de OpenChamber para gestionar un banco personal de skills por proyecto usando la configuración nativa de OpenCode V2 (reglas `allow`/`deny` por ID, sin servidor propio ni copias de skills).
+**English** · [Español](README.es.md)
 
-- Repo: `https://github.com/Alpusa/openchamber-skills-bank`
-- Versión: `0.5.0` · Licencia MIT
-- Probado con OpenChamber `2.10.2` y OpenCode `2.4.6`
+OpenChamber extension to manage a personal skills bank per project using native OpenCode V2 configuration (`allow`/`deny` rules per skill ID, no custom skills server and no copied junctions).
 
-## Qué hace
+- Repository: <https://github.com/Alpusa/openchamber-skills-bank>
+- Version: `0.6.0` · MIT License
+- Tested with OpenChamber `2.10.2` and OpenCode `2.4.6`
 
-- Detecta el **proyecto actual** desde el contexto de OpenChamber y muestra la información de ese proyecto.
-- **Modo compacto** (panel del rail / móvil): resumen de tokens, pestañas `Skills`, `Paquetes`, `Proyecto` y `Uso`, y detalle a pantalla completa.
-- **Modo expandido** (página completa): layout de 3 columnas con paquetes, lista y detalle, más vistas `Proyecto` y `Uso`.
-- Lee un banco local con `skills/*/SKILL.md`, `packages.json` y `catalog.json`.
-- KPIs: skills activas, tokens estimados por sesión, ahorro frente al banco completo y paquetes.
-- Activa/desactiva skills y aplica o suma paquetes escribiendo reglas explícitas por ID en `.opencode/opencode.json(c)`:
-  - añade la ruta del banco a `skills`;
-  - para cada skill gestionada escribe `allow <id>` (activa) o `deny <id>` (inactiva);
-  - conserva el resto de claves, comentarios, permisos ajenos y reglas de skills no gestionadas.
-- **Invocar bajo demanda**: lee el `SKILL.md` y coloca sus instrucciones en el cuadro de chat sin enviarlas.
+## Features
 
-### Activa vs. inactiva
+- Detects the **current project** from OpenChamber context and shows project-aware configuration.
+- **Compact mode** (rail panel / mobile): token summary, tabs `Skills`, `Packages`, `Project` and `Usage`, and full-screen skill details.
+- **Expanded mode** (full page): 3-column layout with packages, skill list and detail, plus `Project` and `Usage` views.
+- Reads a local bank with `skills/*/SKILL.md`, `packages.json` and `catalog.json`.
+- KPIs: active skills, estimated tokens per session, estimated savings versus the whole bank, and packages.
+- Enables/disables skills and applies or adds packages by writing explicit per-ID rules in `.opencode/opencode.json(c)`:
+  - adds the bank path to `skills`;
+  - writes `allow <id>` (active) or `deny <id>` (inactive) for each managed skill;
+  - preserves unrelated keys, comments, other permissions and rules for unmanaged skills.
+- **Invoke on demand**: reads `SKILL.md` and puts its instructions into the chat composer without sending them.
+- **Multilingual UI**: Spanish and English (`Auto` / `Español` / `English` selector in the top bar; `Auto` follows the browser language). The preference is stored per user.
 
-| Estado | Qué pasa en OpenCode | Costo |
+### Active vs. inactive
+
+| State | What OpenCode does | Cost |
 |---|---|---|
-| Activa | Se anuncia al modelo y puede cargarse automáticamente | `name + description` por sesión |
-| Inactiva | Regla `deny <id>`: oculta al modelo | 0 tokens de sesión |
-| Invocar | Carga manual desde el detalle de la skill | Solo al usarla |
+| Active | Advertises the skill to the model; it can be loaded automatically | `name + description` per session |
+| Inactive | `deny <id>` rule hides it from the model | 0 session tokens |
+| Invoke | Manual load from the skill details | Only when used |
 
-## Cruce de skills existentes (`Proyecto`) e importación al banco
+## Project skill discovery and bank import
 
-La extensión escanea `.opencode/skills`, `.claude/skills`, `.agents/skills` y las rutas locales del array `skills` de la configuración:
+The extension scans `.opencode/skills`, `.claude/skills`, `.agents/skills` and local paths configured in the `skills` array of `.opencode/opencode.json(c)`:
 
-- El escaneo usa el **servicio local** como apoyo para recorrer junctions/symlinks heredados (por ejemplo `.opencode/skills` apuntando al materializado anterior) que el API de archivos bloquea.
-- **En banco y en el proyecto**: las marca como cubiertas por la versión del banco y sincroniza su estado activo cuando OpenCode las expone por defecto (sin reglas explícitas).
-- **Solo en el proyecto (externas)**: aparecen como `Sin gestionar`. No se tocan hasta que el usuario pulsa **Permitir gestión**; el consentimiento se guarda por proyecto.
-- **Gestionadas**: entran en el conteo de tokens, se pueden activar/desactivar y se puede **Dejar de gestionar** (quita sus reglas de permiso, sin tocar archivos).
-- **Guardar en el banco / Importar desde ruta**: copia o mueve una skill externa (carpeta o `SKILL.md`) al banco personal, conserva licencias/recursos, registra procedencia en `catalog.json` y hace backup antes de reemplazar. Documentado en [`docs/bank-format.md`](docs/bank-format.md).
+- The scan uses the **local service** to follow legacy junctions/symlinks (for example a `.opencode/skills` junction pointing to a previous materialized directory) that the host file API blocks.
+- **Bank and project match**: marked as covered by the bank version and synchronized as active by default when OpenCode would expose them without an explicit rule.
+- **Project-only (external) skills**: shown as `Not managed`. They are untouched until the user clicks **Allow management**; consent is stored per project.
+- **Managed external skills**: included in token counts, can be enabled/disabled, and can be unmanaged with **Stop managing** (removes permission rules, never touches skill files).
+- **Save to bank / Import from path**: copies or moves an external skill (folder or `SKILL.md`) into the personal bank, preserves resources and license files, records provenance in `catalog.json`, and creates a backup before replacing an existing skill. See [Bank format](docs/en/bank-format.md).
 
-## Analítica de uso (`Uso`)
+## Usage analytics (`Usage`)
 
-- Mide invocaciones por skill, ranking, tokens estimados (`tokens del cuerpo × invocaciones`), tendencia por días, mapa de calor día/hora, skills activas sin uso e inactivas con uso manual.
-- **Gráficas accionables**: tocar una skill del ranking abre su detalle; tocar una celda del heatmap filtra el uso por día y hora; tocar un día de la tendencia filtra por fecha; «Copiar informe» copia el resumen en texto; las sugerencias permiten activar/desactivar skills directamente.
-- Las **invocaciones manuales** (botón Invocar) se registran siempre.
-- Las **cargas automáticas** del modelo se registran con el plugin incluido (`plugin/index.js`, permiso “Añadir un plugin a OpenCode”): observa la herramienta `skill` y escribe `~/.opencode-skills-bank/usage/events-plugin.jsonl`.
-- Privacidad: solo metadatos locales (timestamp, proyecto, sesión, ID de skill, origen). Nunca prompts ni contenido de conversaciones. Retención de eventos nuevos: 90 días; el backfill histórico se conserva y puede consultarse con rangos de hasta 365 días. Botón **Borrar historial**.
+- Tracks invocations per skill, ranking, estimated tokens (`body tokens × invocations`), daily trend, day/hour heatmap, active-but-unused skills and inactive skills with manual use.
+- **Actionable charts**: click a ranking row to open skill details; click a heatmap cell to filter by day and hour; click a trend day to filter by date; **Copy report** copies a text summary; suggestions can activate/deactivate skills directly.
+- **Manual invocations** (Invoke button) are always recorded.
+- **Automatic model loads** are recorded by the bundled plugin (`plugin/index.js`, permission “Add a plugin to OpenCode”): it hooks the `skill` tool and appends to `~/.opencode-skills-bank/usage/events-plugin.jsonl`.
+- Privacy: local metadata only (timestamp, project, session, skill ID, trigger). Never prompts or conversation content. New events are retained for 90 days; imported historical backfill is preserved and can be queried with ranges up to 365 days. **Clear history** removes local usage records.
 
-### Importar historial anterior (integrado en la extensión)
+### Importing previous history
 
-En la pestaña **Uso**, el botón **Importar historial** lee la base local de OpenCode (sesiones V1 y V2) mediante el servicio local incluido en la extensión y genera eventos para las skills del banco actual. Requiere aprobar el permiso **Ejecutar un servicio local**.
+In the **Usage** tab, **Import history** reads the local OpenCode database (V1 and V2 sessions) through the extension's bundled local service and creates events for skills in the current bank. It requires the **Run a local service** permission.
 
-El mismo importador está disponible por CLI como alternativa:
+The same importer is available from the CLI:
 
 ```bash
-npm run backfill                 # importa solo skills del banco actual
-npm run backfill -- --dry-run    # muestra resumen sin escribir
-npm run backfill -- --all-skills # incluye cualquier skill histórica
+npm run backfill                   # import only current bank skills
+npm run backfill -- --dry-run      # show summary without writing
+npm run backfill -- --all-skills   # include any historical skill
+npm run backfill -- --lang en      # English CLI output/help
 ```
 
-- Salida: `~/.opencode-skills-bank/usage/events-backfill.jsonl` (se lee y borra junto con el resto del historial).
-- Toma de cada llamada histórica a la herramienta `skill`: timestamp, proyecto, sesión, `callId`, `skillId` y origen `auto`; no copia prompts ni contenido.
-- Deduplica por `callId` frente a los eventos del plugin, así que puedes ejecutarlo de nuevo sin duplicar.
+- Output: `~/.opencode-skills-bank/usage/events-backfill.jsonl` (read and cleared together with the rest of the usage history).
+- Each historical call to the `skill` tool yields timestamp, project, session, `callId`, `skillId` and trigger `auto`; prompts and content are never copied.
+- Deduplicated by `callId` against plugin events, so it can be run again without duplicating records.
 
-## Instalación
+## Installation
 
-Requisitos: OpenChamber `>=2.10.0` (probado en `2.10.2`) con OpenCode V2.
+Requirements: OpenChamber `>=2.10.0` (tested on `2.10.2`) with OpenCode V2.
 
-1. En OpenChamber: **Settings → Extensions → Add**.
-2. Pega la URL del repositorio (cuando sea público) o la ruta absoluta de esta carpeta:
+1. In OpenChamber open **Settings → Extensions → Add**.
+2. Paste the repository URL (once public) or the absolute path of this folder:
    - `https://github.com/Alpusa/openchamber-skills-bank`
-   - `C:\Users\<usuario>\Documents\openchamber-skills-bank`
-3. Aprueba los permisos:
-   - leer/escribir archivos del proyecto abierto (`files`);
-   - leer el banco en `~/Documents/opencode-skills/**` o `~/opencode-skills/**` y el almacén de uso `~/.opencode-skills-bank/**`;
-   - añadir el plugin de OpenCode para registrar uso automático;
-   - ejecutar un servicio local (para **Importar historial** y detectar skills del proyecto en junctions/symlinks).
-4. Abre el panel **Skills Bank** en el rail o la página completa.
+   - `C:\Users\<user>\Documents\openchamber-skills-bank`
+3. Approve the requested permissions:
+   - read/write files in the open project (`files`);
+   - read the bank at `~/Documents/opencode-skills/**` or `~/opencode-skills/**` and the usage store at `~/.opencode-skills-bank/**`;
+   - add the OpenCode plugin for automatic token usage tracking;
+   - run a local service (for **Import history** and project discovery across junctions/symlinks).
+4. Open the **Skills Bank** panel from the rail or the full page.
 
-### Permisos y privacidad
+### Permissions and privacy
 
-- Todo el historial de uso es **local** en `~/.opencode-skills-bank/usage` (JSONL).
-- El plugin y el servicio solo escriben/leen metadatos: ID de skill, hora, proyecto, sesión y origen. Nunca prompts ni contenido de conversaciones.
-- El servicio local escucha solo en `127.0.0.1` con token de OpenChamber; no abre puertos públicos.
-- El backfill CLI (`npm run backfill`) requiere Node `>=22.5` por `node:sqlite`; la extensión usa el runtime de OpenChamber.
+- Usage history is **local** under `~/.opencode-skills-bank/usage` (JSONL).
+- The plugin and service only read/write metadata: skill ID, time, project, session and trigger. Never prompts or conversation content.
+- The local service listens only on `127.0.0.1` with the OpenChamber service token; it never opens public ports.
+- The service validates that `bankPath` is one of the allowed roots, targets stay under `<bank>/skills/<id>`, `/finalize-skill-move` requires the skill ID plus matching copy/source SHA-256 checksums, and `/rollback-skill-import` only restores backups inside `<bank>/.backups`. The integrated backfill only writes `~/.opencode-skills-bank/usage/events-backfill.jsonl`.
+- The CLI backfill (`npm run backfill`) requires Node `>=22.5` because of `node:sqlite`; the extension uses the OpenChamber runtime.
 
-## Formato del banco
+## Bank format
 
 ```text
-mi-banco/
+my-bank/
 ├─ skills/
-│  └─ mi-skill/
-│     ├─ SKILL.md       # frontmatter con name + description
-│     └─ ...recursos
-├─ packages.json        # { "packages": { "nombre": { "description", "skills": [] } } }
-└─ catalog.json         # { "skills": { "mi-skill": { "category", "license", "origin", "tip" } } }
+│  └─ my-skill/
+│     ├─ SKILL.md       # frontmatter with name + description
+│     └─ ...resources
+├─ packages.json        # { "packages": { "name": { "description", "skills": [] } } }
+└─ catalog.json         # { "skills": { "my-skill": { "category", "license", "origin", "tip" } } }
 ```
 
-Rutas de banco soportadas por el manifiesto: `~/Documents/opencode-skills` y `~/opencode-skills`. La ruta se guarda en el almacenamiento de la extensión por usuario.
+Bank paths allowed by the manifest: `~/Documents/opencode-skills` and `~/opencode-skills`. The selected path is stored in extension storage per user. Full schema and legal backup notes: [Bank format](docs/en/bank-format.md).
 
-## Desarrollo
+## Development
 
 ```bash
 npm install
 npm test
 npm run build
+npm run validate
 ```
 
-- Arquitectura por capas (ver `docs/architecture.md`):
-  - `src/domain/`: lógica pura (`config.js`, `skills.js`, `usage.js`).
-  - `src/application/`: casos de uso (`bank-service.js`, `discovery-service.js`, `project-service.js`, `usage-service.js`).
-  - `src/infrastructure/`: adaptador de OpenChamber (`openchamber-host.js`).
-  - `src/ui/`: render por funcionalidad (`render-overview.js`, `render-packages.js`, `render-skills.js`, `render-project.js`, `render-usage.js`, `feedback.js`, `shell.js`, `elements.js`, `format.js`, `render-all.js`).
-  - `src/main.js`: composition root, estado, acciones y eventos.
-  - `plugin/index.js` (hook de OpenCode) y `service/main.js` (backfill) como entrypoints separados.
-- Salida que se instala: `panel/index.html` y `panel/main.js` (bundle IIFE generado por esbuild).
-- Decisiones: `docs/decisions/ADR-001-...` (ligera), `ADR-002-...` (UI/proyecto/uso) y `ADR-003-...` (arquitectura limpia); detalle en `docs/architecture.md`.
-- Formato del banco y respaldo legal: `docs/bank-format.md`; identidad visual y nota legal del logo: `docs/brand.md`.
-- Historial de versiones en `CHANGELOG.md`; CI en `.github/workflows/ci.yml`.
+- Layered architecture (see [Architecture](docs/en/architecture.md)):
+  - `src/domain/`: pure logic (`config.js`, `skills.js`, `usage.js`).
+  - `src/application/`: use cases (`bank-service.js`, `discovery-service.js`, `project-service.js`, `usage-service.js`, `import-service.js`).
+  - `src/infrastructure/`: OpenChamber adapter (`openchamber-host.js`).
+  - `src/ui/`: feature renderers (`render-overview.js`, `render-packages.js`, `render-skills.js`, `render-project.js`, `render-usage.js`, `import-dialog.js`, `feedback.js`, `shell.js`, `elements.js`, `format.js`, `render-all.js`) and translations (`i18n.js`).
+  - `src/main.js`: composition root, state, actions and events.
+  - `plugin/index.js` (OpenCode hook) and `service/main.js` (local service source) as separate entrypoints.
+- Installed artifacts: `panel/index.html`, `panel/main.js` (IIFE bundle) and `service/bundle.mjs` (local service + `jsonc-parser` bundled with esbuild; no `node_modules` required at runtime). Both bundles are committed.
+- Decisions: [ADR-001](docs/en/decisions/ADR-001-extension-openchamber-bank.md), [ADR-002](docs/en/decisions/ADR-002-compact-ui-project-discovery-usage.md), [ADR-003](docs/en/decisions/ADR-003-clean-architecture-refactor.md).
+- Visual identity and trademark note: [Brand](docs/en/brand.md). Release checklist: [Publishing](docs/en/publishing.md).
 
-## Límites conocidos
+## Known limits
 
-- Las skills inactivas no se pueden cargar con `$`/`@skill-id` nativo; se invocan desde el botón **Invocar**.
-- Los tokens de uso son estimados; OpenCode no expone atribución exacta de tokens por skill.
-- La extensión reemplaza las reglas `skill` de los IDs que gestiona; conserva las de IDs ajenos.
-- Para skills que referencian archivos relativos, el agente necesita permiso para leer la carpeta del banco (`external_directory`).
-- Los patrones de filesystem son estáticos en el manifiesto; otras rutas de banco requieren ajustar el manifiesto o añadir un servicio local.
+- Inactive skills cannot be loaded with native `$`/`@skill-id`; use the **Invoke** button.
+- Token usage per skill is estimated; OpenCode does not expose exact per-skill token attribution.
+- The extension replaces `skill` permission rules for the IDs it manages; unrelated IDs are preserved.
+- Skills that reference relative files need `external_directory` permission for the bank folder.
+- Filesystem patterns are static in the manifest; other bank paths require editing the manifest or adding a local service.
+- UI, CLI and documentation are available in Spanish and English; local service error messages and legal notes written to `catalog.json` remain in Spanish.
+- A corrupt `catalog.json` is never overwritten: import is aborted and the bank copy is rolled back.
 
-## Publicación
+## Publishing
 
-La extensión se distribuye desde el repositorio Git (OpenChamber copia el paquete y lo ejecuta sin compilar; `panel/main.js` ya está construido).
+The extension is distributed from this Git repository (OpenChamber copies the package and runs it without building; `panel/main.js` and `service/bundle.mjs` are already built).
 
-Antes de hacer público el repo o publicar una release:
+Before making the repository public or publishing a release, follow the full [Publishing guide](docs/en/publishing.md):
 1. `npm ci && npm test && npm run build`
-2. Confirmar que `panel/main.js` actualizado está commiteado.
-3. Revisar `package.json` (versión, `engines.openchamber`, permisos).
-4. Crear tag `v0.5.0` y release en GitHub.
-5. Instalar desde **Settings → Extensions** con `https://github.com/Alpusa/openchamber-skills-bank`.
+2. Confirm `panel/main.js` and `service/bundle.mjs` are up to date and committed.
+3. Review `package.json` (version, `engines.openchamber`, permissions).
+4. Create tag `v0.6.0` and a GitHub release.
+5. Install from **Settings → Extensions** using `https://github.com/Alpusa/openchamber-skills-bank`.
 
-## Licencia
+## License
 
-MIT — ver [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE).

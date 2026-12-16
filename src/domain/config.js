@@ -46,17 +46,24 @@ export function skillEffect(config, id) {
   return effect;
 }
 
-export function activeFromConfig(config) {
+export function activeFromConfig(config, skillIds = null) {
   const rules = Array.isArray(config?.permissions) ? config.permissions : [];
   const states = new Map();
   for (const rule of rules) {
     if (!rule || rule.action !== "skill" || typeof rule.resource !== "string") continue;
-    if (rule.resource === "*") {
-      if (rule.effect === "deny") states.clear();
+    if (rule.resource.includes("*")) {
+      if (rule.resource === "*" && rule.effect === "deny") states.clear();
       continue;
     }
-    if (rule.resource.includes("*")) continue;
     states.set(rule.resource, rule.effect === "allow");
+  }
+  // Con IDs conocidos se evalúan también patrones wildcard (p. ej. flutter-*) en orden.
+  if (Array.isArray(skillIds)) {
+    for (const id of skillIds) {
+      if (typeof id !== "string" || !id || id === "*") continue;
+      const effect = skillEffect(config, id);
+      if (effect !== null) states.set(id, effect === "allow");
+    }
   }
   return new Set([...states.entries()].filter(([, active]) => active).map(([id]) => id));
 }

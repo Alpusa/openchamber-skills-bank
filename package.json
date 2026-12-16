@@ -1,8 +1,7 @@
 {
   "name": "openchamber-skills-bank",
-  "version": "0.5.0",
-  "private": true,
-  "description": "Personal skills bank dashboard for OpenChamber: per-project activation, project skill discovery and usage analytics using native OpenCode V2 skills and permissions.",
+  "version": "0.6.0",
+  "description": "Personal skills bank dashboard for OpenChamber: per-project activation, project skill discovery and usage analytics using native OpenCode V2 skills and permissions. / Panel de banco personal de skills para OpenChamber.",
   "license": "MIT",
   "author": "Alejandro Pulido",
   "type": "module",
@@ -22,9 +21,12 @@
     "extension"
   ],
   "scripts": {
-    "build": "esbuild src/main.js --bundle --format=iife --platform=browser --target=es2020 --outfile=panel/main.js",
+    "build": "npm run build:panel && npm run build:service",
+    "build:panel": "esbuild src/main.js --bundle --format=iife --platform=browser --target=es2020 --outfile=panel/main.js",
+    "build:service": "esbuild service/main.js --bundle --platform=node --format=esm --target=node20 --main-fields=module,main --outfile=service/bundle.mjs --external:node:*",
     "watch": "esbuild src/main.js --bundle --format=iife --platform=browser --target=es2020 --outfile=panel/main.js --watch",
     "test": "node --test test/*.test.mjs",
+    "validate": "node scripts/validate-manifest.mjs",
     "backfill": "node scripts/backfill-usage.mjs"
   },
   "openchamber": {
@@ -50,7 +52,7 @@
         "~/.opencode-skills-bank/**"
       ],
       "service": {
-        "entry": "service/main.js",
+        "entry": "service/bundle.mjs",
         "runtime": "host"
       },
       "opencodePlugin": "plugin"

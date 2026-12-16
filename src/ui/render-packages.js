@@ -1,4 +1,5 @@
 import { packageCoverage } from "../domain/skills.js";
+import { t } from "./i18n.js";
 
 function buildPackageCard(app, name) {
   const { state } = app;
@@ -22,12 +23,12 @@ function buildPackageCard(app, name) {
   if (isComplete) {
     const done = document.createElement("span");
     done.className = "status-pill ok";
-    done.textContent = "Aplicado";
+    done.textContent = t("pkg.appliedStatus");
     right.appendChild(done);
   } else if (isEmpty) {
     const empty = document.createElement("span");
     empty.className = "status-pill warn";
-    empty.textContent = "Sin skills válidas";
+    empty.textContent = t("pkg.noValidStatus");
     right.appendChild(empty);
   }
   const pkgCount = document.createElement("span");
@@ -38,13 +39,13 @@ function buildPackageCard(app, name) {
 
   const desc = document.createElement("p");
   desc.className = "pkg-desc";
-  desc.textContent = isEmpty ? "Este paquete no contiene IDs presentes en el banco." : pkg?.description || "Sin descripción.";
+  desc.textContent = isEmpty ? t("pkg.noValidDesc") : pkg?.description || t("pkg.noDescription");
   card.append(top, desc);
 
   const bar = document.createElement("div");
   bar.className = "pkg-bar";
   bar.setAttribute("role", "progressbar");
-  bar.setAttribute("aria-label", `Cobertura de ${name}`);
+  bar.setAttribute("aria-label", t("pkg.coverageAria", { name }));
   bar.setAttribute("aria-valuemin", "0");
   bar.setAttribute("aria-valuemax", String(coverage.total));
   bar.setAttribute("aria-valuenow", String(coverage.active));
@@ -58,20 +59,20 @@ function buildPackageCard(app, name) {
   const replaceBtn = document.createElement("button");
   replaceBtn.type = "button";
   replaceBtn.className = "btn primary";
-  replaceBtn.textContent = "Reemplazar";
+  replaceBtn.textContent = t("pkg.replace");
   replaceBtn.title = isComplete
-    ? "Este paquete ya está activo completo"
+    ? t("pkg.replaceTitle")
     : isEmpty
-      ? "Sin skills válidas"
-      : "Reemplaza las skills del banco activas por las de este paquete";
+      ? t("pkg.replaceUnavailable")
+      : t("pkg.replaceHint");
   replaceBtn.dataset.focusKey = `pkg-replace:${name}`;
   replaceBtn.disabled = state.saving || !state.directory || coverage.total === 0 || isComplete;
   replaceBtn.addEventListener("click", () => app.actions.applyPackage(name, "replace"));
   const addBtn = document.createElement("button");
   addBtn.type = "button";
   addBtn.className = "btn";
-  addBtn.textContent = "Añadir";
-  addBtn.title = isComplete ? "Este paquete ya está activo completo" : "Suma las skills de este paquete a las activas";
+  addBtn.textContent = t("pkg.add");
+  addBtn.title = isComplete ? t("pkg.replaceTitle") : t("pkg.addHint");
   addBtn.dataset.focusKey = `pkg-add:${name}`;
   addBtn.disabled = state.saving || !state.directory || coverage.total === 0 || isComplete;
   addBtn.addEventListener("click", () => app.actions.applyPackage(name, "add"));
@@ -89,7 +90,7 @@ export function renderPackages(app) {
   if (!names.length) {
     const span = document.createElement("span");
     span.className = "hint";
-    span.textContent = "Sin packages.json en el banco.";
+    span.textContent = t("pkg.none");
     els.packages.appendChild(span);
     els.packagesCompact.appendChild(span.cloneNode(true));
     return;

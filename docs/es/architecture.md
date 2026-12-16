@@ -1,5 +1,7 @@
 # Arquitectura de OpenChamber Skills Bank
 
+[English](../en/architecture.md) · **Español**
+
 ## Resumen
 
 La extensión se organiza con **arquitectura limpia por capas** y dependencias hacia dentro. La UI en DOM vanilla, los servicios de aplicación y la infraestructura de OpenChamber dependen del dominio; el dominio no conoce OpenChamber, el DOM ni el sistema de archivos.
@@ -19,7 +21,7 @@ main.js  (composition root + controllers)
 ### 1. Dominio (`src/domain/`)
 Lógica pura y determinista, sin E/S ni APIs del host:
 
-- `config.js`: normalización de rutas del banco, parseo JSONC lógico, reglas de permisos por ID (`allow`/`deny`), construcción y edición del objeto de configuración.
+- `config.js`: normalización de rutas del banco, parseo JSONC lógico, reglas de permisos por ID (`allow`/`deny`), coincidencia con wildcards y construcción/edición del objeto de configuración.
 - `skills.js`: tokens, frontmatter YAML, creación de modelos de skill y selectores derivados (filtros, categorías, cobertura de paquetes, activas, presupuesto, uso por skill).
 - `usage.js`: parseo/deduplicación/retención de eventos y agregación temporal (ranking, heatmap, tendencia, filtros por proyecto, día y hora).
 
@@ -32,25 +34,27 @@ Casos de uso que orquestan dominio y puertos del host:
 - `discovery-service.js`: escanear fuentes de skills del proyecto y clasificarlas entre banco, externas y no legibles.
 - `project-service.js`: leer/escribir la configuración nativa del proyecto, persistir reglas por ID y almacenar consentimiento por proyecto.
 - `usage-service.js`: leer/escribir/limpiar eventos locales y solicitar el backfill al servicio de la extensión.
-- `import-service.js`: inspeccionar/importar skills externas al banco mediante el servicio local y registrar procedencia/licencia en `catalog.json`. El formato del banco está documentado en `docs/bank-format.md`.
+- `import-service.js`: inspeccionar/importar skills externas al banco mediante el servicio local y registrar procedencia/licencia en `catalog.json`. El formato del banco está documentado en [`bank-format.md`](./bank-format.md).
 
 Los servicios reciben el objeto `host` como puerto (inyección de dependencias); no crean el cliente de OpenChamber.
 
 ### 3. Infraestructura (`src/infrastructure/`)
-- `openchamber-host.js`: único punto que importa `@openchamber/sdk` y `@openchamber/sdk/ui` (`connectHost`, `applyHostReady`, errores del host).
+- `openchamber-host.js`: único módulo del panel que importa `@openchamber/sdk` y `@openchamber/sdk/ui` (`connectHost`, `applyHostReady`, errores del host).
 
 ### 4. Presentación (`src/ui/`)
 Renderizado y feedback desacoplados de las acciones:
 
 - `elements.js`: mapa único de nodos del DOM.
-- `format.js`: formateo de tokens, fechas de uso y errores.
+- `format.js`: formateo de tokens, fechas de uso, bytes y errores (locale según el idioma activo de la UI).
+- `i18n.js`: diccionarios `es`/`en` con paridad de claves, reglas de plural, interpolación, resolución `auto`/`es`/`en` y traducción de atributos estáticos (`data-i18n*`).
 - `feedback.js`: toasts, confirmaciones (`<dialog>`), banner de errores, paneles de ayuda/ruta y claves de foco estáticas.
 - `shell.js`: visibilidad de layout compacto/expandido, pestañas y modo diálogo del detalle.
 - `render-overview.js`: KPIs, resumen de presupuesto, filtros de estado y controles.
 - `render-packages.js`: tarjetas de paquetes y estados.
-- `render-skills.js`: lista semántica de skills y detalle con vista previa.
-- `render-project.js`: cruce de skills del proyecto y consentimiento.
+- `render-skills.js`: lista semántica de skills y detalle con vista previa de `SKILL.md`.
+- `render-project.js`: cruce de skills del proyecto, consentimiento y acceso a importación.
 - `render-usage.js`: analítica, gráficas accionables y filtros temporales.
+- `import-dialog.js`: formulario de importación, vista previa y sincronización de estado ocupado.
 - `render-all.js`: coordinación del render, captura/restauración de foco y scroll.
 
 Los módulos de UI no importan `main.js`; reciben `app` (`host`, `state`, `els`, `actions`) y llaman casos de uso a través de `app.actions`.
@@ -59,7 +63,7 @@ Los módulos de UI no importan `main.js`; reciben `app` (`host`, `state`, `els`,
 - Crea `host`, `els` y el estado único.
 - Registra las acciones (`app.actions`) que combinan servicios de aplicación, dominio y render.
 - Suscribe eventos del DOM y de `host.onReady`.
-- Detecta el proyecto actual, gestiona el layout y arranca la carga inicial.
+- Detecta el proyecto actual, gestiona layout, idioma y la carga inicial.
 
 ## Flujos principales
 
@@ -76,14 +80,30 @@ Los módulos de UI no importan `main.js`; reciben `app` (`host`, `state`, `els`,
 ### Invocación manual
 `ui/render-skills` → `app.actions.invokeSkill` → `bank-service.loadSkillContent` → `domain/skills.splitFrontmatter` → `host.compose` + registro de evento manual.
 
+### Importación al banco
+`ui/render-project` / `import-dialog` → `inspectSkillViaService` → `importSkillViaService` → `registerImportedSkill` (`catalog.json`) → `finalizeSkillMoveViaService` opcional → rollback con `rollbackImportedSkillViaService` si falla el registro del catálogo.
+
+### Cambio de idioma
+`#langSelect` → `state.language` → `setLanguage` + `applyStaticTranslations` + `renderAll` (repinta UI dinámica, vista previa de importación y etiqueta de proyecto).
+
+## Servicio local empaquetado
+
+`service/main.js` (código fuente) se empaqueta con esbuild en `service/bundle.mjs` (`npm run build:service`), que es el `entry` declarado en el manifiesto. El bundle incluye `jsonc-parser` y los módulos locales, de modo que el runtime de OpenChamber no depende de `node_modules`. El handler HTTP se exporta como `createServiceServer({ token, allowedBankRoots })`; cuando se ejecuta como entrypoint arranca en `127.0.0.1` con el token de entorno.
+
+Validaciones del servicio: `bankPath` debe resolver a una raíz de banco permitida y existir; los directorios de proyecto deben ser absolutos y existir; `sourcePath` se valida al resolver la skill; el destino siempre es `<banco>/skills/<id>` (ID validado); `/finalize-skill-move` exige `id` y checksum de 64 hex que coincida con la copia del banco y con el origen; `/rollback-skill-import` valida el backup dentro de `.backups` antes de modificar el banco; `/backfill` solo acepta la base y salida por defecto. Las pruebas HTTP inyectan raíces permitidas temporales.
+
 ## Pruebas
 
-- `test/config.test.mjs`: normalización de rutas y reglas por ID, migración y preservación de JSONC.
+- `test/config.test.mjs`: normalización de rutas y reglas por ID, migración, preservación de JSONC y wildcards.
+- `test/config-wildcards.test.mjs`: `skillEffect` con reglas `*` y patrones por prefijo.
 - `test/bank.test.mjs`: frontmatter, tokens y carga de banco con host simulado.
 - `test/discover.test.mjs`: detección y clasificación de skills externas y fuentes no legibles.
 - `test/usage.test.mjs`: parseo/deduplicación, agregados, filtros por proyecto/día/hora y persistencia de eventos.
+- `test/import-service.test.mjs`: inspección, copia, move en dos fases, rollback, JSONC, catálogo corrupto y fallo de rename.
+- `test/service-http.test.mjs`: auth, validación de rutas, inspección/importación, finalize y rollback vía HTTP.
+- `test/i18n.test.mjs`: paridad de claves es/en, interpolación, plurales y resolución de idioma.
 
-Las suites usan dobles del puerto `host`; no requieren OpenChamber en ejecución.
+Las suites usan dobles del puerto `host` o un servidor HTTP temporal; no requieren OpenChamber en ejecución.
 
 ## Antes / después de la refactorización
 
@@ -92,7 +112,7 @@ Las suites usan dobles del puerto `host`; no requieren OpenChamber en ejecución
 | `src/main.js` | 96 KB / 2.354 líneas con E/S, dominio, estado y 60+ funciones de render | ~27 KB como composition root y controladores |
 | Capas | `src/*.js` planos y mezcla de UI/host/lógica | `domain/`, `application/`, `ui/`, `infrastructure/` |
 | Dependencia del SDK | `main.js`, `usage.js`, etc. | Solo `infrastructure/openchamber-host.js` (panel) y entrypoints plugin/service |
-| Selectores y reglas | Dentro de `main.js` | Módulos puros reutilizables y testearles |
+| Selectores y reglas | Dentro de `main.js` | Módulos puros reutilizables y testeables |
 
 ## Criterios de mantenimiento
 
@@ -101,4 +121,5 @@ Las suites usan dobles del puerto `host`; no requieren OpenChamber en ejecución
 3. Nuevo componente/pantalla → `src/ui/render-*.js`; nunca importar `main.js`.
 4. `main.js` solo orquesta: estado, acciones, eventos y arranque.
 5. No añadir dependencias de runtime fuera de las ya declaradas (`@openchamber/sdk`, `jsonc-parser`, `yaml`).
-6. Mantener bundling IIFE con `npm run build`; `panel/main.js` se versiona.
+6. Mantener bundling IIFE con `npm run build`; versionar `panel/main.js` y `service/bundle.mjs`.
+7. Todo texto visible para el usuario debe añadirse a los diccionarios `es` y `en` en `src/ui/i18n.js`; `test/i18n.test.mjs` exige paridad de claves.

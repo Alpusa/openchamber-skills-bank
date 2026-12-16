@@ -1,3 +1,5 @@
+import { t } from "./i18n.js";
+
 export function setError(app, message, options = {}) {
   const { state } = app;
   state.error = message || "";
@@ -32,7 +34,7 @@ export function showToast(app, message, kind = "info", options = {}) {
   state.toastTimer = setTimeout(() => hideToast(app), duration);
 }
 
-export function confirmAction(app, { title, body, confirmLabel = "Confirmar", danger = false }) {
+export function confirmAction(app, { title, body, confirmLabel = t("common.confirm"), danger = false }) {
   const { els } = app;
   return new Promise((resolve) => {
     els.confirmTitle.textContent = title;
@@ -54,7 +56,7 @@ export function renderError(app) {
   const { els, state } = app;
   if (state.error) {
     els.error.hidden = false;
-    els.errorTitle.textContent = state.errorTitle || "No se pudo completar la acción";
+    els.errorTitle.textContent = state.errorTitle || t("error.defaultTitle");
     const match = /^([A-Z_]+):\s*(.*)$/.exec(state.error);
     if (match) {
       els.errorText.textContent = match[2];

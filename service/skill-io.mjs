@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { parse as parseJsonc } from "jsonc-parser";
 
 export const SKILL_ID_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const PROJECT_SOURCES = [".claude/skills", ".agents/skills", ".opencode/skills"];
@@ -114,44 +115,10 @@ function extractConfiguredSkillSources(root) {
   } catch {
     return [];
   }
-  const keyMatch = /"skills"\s*:\s*\[/.exec(text);
-  if (!keyMatch) return [];
-  let index = keyMatch.index + keyMatch[0].length;
-  let depth = 1;
-  let inString = false;
-  let escaped = false;
-  let end = -1;
-  for (; index < text.length; index++) {
-    const ch = text[index];
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (ch === "\\") escaped = true;
-      else if (ch === '"') inString = false;
-      continue;
-    }
-    if (ch === '"') inString = true;
-    else if (ch === "[") depth++;
-    else if (ch === "]") {
-      depth--;
-      if (depth === 0) {
-        end = index;
-        break;
-      }
-    }
-  }
-  if (end < 0) return [];
-  const content = text.slice(keyMatch.index + keyMatch[0].length, end);
-  const values = [];
-  const stringRe = /"((?:\\.|[^"\\])*)"/g;
-  let match;
-  while ((match = stringRe.exec(content))) {
-    try {
-      values.push(JSON.parse(`"${match[1]}"`));
-    } catch {
-      /* string inválido */
-    }
-  }
-  return values;
+  const errors = [];
+  const parsed = parseJsonc(text, errors, { allowTrailingComma: true, disallowComments: false });
+  if (errors.length || !parsed || typeof parsed !== "object" || !Array.isArray(parsed.skills)) return [];
+  return parsed.skills.filter((value) => typeof value === "string");
 }
 
 export function scanProjectSkills(directory) {
@@ -397,36 +364,62 @@ export function importSkillToBank({
   const skillsDir = path.join(preview.bankPath, "skills");
   fs.mkdirSync(skillsDir, { recursive: true });
   const targetDir = preview.targetPath;
+  const targetExisted = fs.existsSync(targetDir);
 
-  let backupPath = null;
-  if (fs.existsSync(targetDir)) {
-    if (!overwrite) {
-      return {
-        ok: false,
-        code: "conflict",
-        id: preview.id,
-        targetPath: targetDir,
-        error: `Ya existe una skill «${preview.id}» en el banco.`,
-      };
-    }
-    if (backup) {
-      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-      const backupsDir = path.join(preview.bankPath, ".backups");
-      fs.mkdirSync(backupsDir, { recursive: true });
-      backupPath = path.join(backupsDir, `${preview.id}-${stamp}`);
-      fs.cpSync(targetDir, backupPath, { recursive: true, force: true });
-    }
+  if (targetExisted && !overwrite) {
+    return {
+      ok: false,
+      code: "conflict",
+      id: preview.id,
+      targetPath: targetDir,
+      error: `Ya existe una skill «${preview.id}» en el banco.`,
+    };
   }
 
   const stagingDir = path.join(skillsDir, `.import-${preview.id}-${process.pid}-${Date.now()}`);
+  let swappedOutPath = null;
+  let backupPath = null;
   try {
+    // Primero se copia y verifica en staging; el destino actual no se toca hasta validar la copia.
     copyIntoStaging(src, stagingDir, src.flatFile);
     const copied = treeSignature(stagingDir);
     if (copied.checksum !== preview.checksum) {
       throw new Error("La verificación de integridad de la copia falló; no se modificó el banco.");
     }
-    if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true });
-    fs.renameSync(stagingDir, targetDir);
+    if (targetExisted) {
+      const backupsDir = path.join(preview.bankPath, ".backups");
+      fs.mkdirSync(backupsDir, { recursive: true });
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      let candidate = path.join(backupsDir, `${preview.id}-${stamp}`);
+      for (let i = 2; fs.existsSync(candidate); i++) candidate = path.join(backupsDir, `${preview.id}-${stamp}-${i}`);
+      // Se mueve la versión anterior fuera de skills/ para poder restaurarla si falla el rename.
+      fs.renameSync(targetDir, candidate);
+      swappedOutPath = candidate;
+    }
+    try {
+      fs.renameSync(stagingDir, targetDir);
+    } catch (renameError) {
+      if (swappedOutPath && fs.existsSync(swappedOutPath)) {
+        try {
+          if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true });
+          fs.renameSync(swappedOutPath, targetDir);
+          swappedOutPath = null;
+        } catch {
+          // Si el rename de restauración falla, se intenta restaurar por copia.
+          try {
+            fs.cpSync(swappedOutPath, targetDir, { recursive: true, force: true });
+          } catch {
+            /* se conserva el backup en .backups para recuperación manual */
+          }
+        }
+      }
+      throw renameError;
+    }
+    if (swappedOutPath && backup) backupPath = swappedOutPath;
+    if (swappedOutPath && !backup) {
+      fs.rmSync(swappedOutPath, { recursive: true, force: true });
+      swappedOutPath = null;
+    }
   } catch (error) {
     try {
       if (fs.existsSync(stagingDir)) fs.rmSync(stagingDir, { recursive: true, force: true });
@@ -458,11 +451,36 @@ export function importSkillToBank({
   };
 }
 
-export function removeSkillSource({ directory = null, sourcePath, bankPath, expectedChecksum = null }) {
+export function removeSkillSource({
+  directory = null,
+  sourcePath,
+  bankPath,
+  id = null,
+  expectedChecksum = null,
+}) {
+  if (!SKILL_ID_PATTERN.test(String(id || ""))) throw new Error("ID de skill inválido para finalizar el movimiento.");
+  if (typeof expectedChecksum !== "string" || !/^[a-f0-9]{64}$/i.test(expectedChecksum)) {
+    throw new Error("Falta el checksum esperado para verificar la copia antes de eliminar el origen.");
+  }
   const src = resolveSkillSource(directory, sourcePath);
   const bankRoot = path.resolve(expandHome(bankPath || "~/Documents/opencode-skills"));
-  if (fs.existsSync(bankRoot) && isInside(bankRoot, src.sourceDir)) {
+  if (!fs.existsSync(bankRoot) || !fs.statSync(bankRoot).isDirectory()) {
+    throw new Error(`No existe la carpeta del banco: ${bankRoot}`);
+  }
+  if (isInside(bankRoot, src.sourceDir)) {
     throw new Error("El origen está dentro del banco; no se elimina.");
+  }
+  const targetDir = path.join(bankRoot, "skills", id);
+  if (!isInside(path.join(bankRoot, "skills"), targetDir) || !fs.existsSync(targetDir)) {
+    throw new Error(`No existe la skill «${id}» en el banco; no se elimina el origen.`);
+  }
+  const targetStat = fs.lstatSync(targetDir);
+  if (targetStat.isSymbolicLink() || !targetStat.isDirectory()) {
+    throw new Error(`La skill «${id}» del banco no es una carpeta válida; no se elimina el origen.`);
+  }
+  const copied = treeSignature(targetDir);
+  if (copied.checksum !== expectedChecksum.toLowerCase()) {
+    throw new Error("La copia del banco no coincide con el checksum esperado; no se eliminó el origen.");
   }
   let realSource;
   try {
@@ -478,7 +496,7 @@ export function removeSkillSource({ directory = null, sourcePath, bankPath, expe
     throw new Error("No se puede eliminar una raíz de disco.");
   }
   const current = treeSignature(src.flatFile ? null : src.sourceDir, src.flatFile);
-  if (expectedChecksum && current.checksum !== expectedChecksum) {
+  if (current.checksum !== expectedChecksum.toLowerCase()) {
     throw new Error("El origen cambió después de la copia; no se eliminó. Revísalo y vuelve a importar si procede.");
   }
   if (src.flatFile) fs.unlinkSync(src.flatFile);
@@ -489,17 +507,45 @@ export function removeSkillSource({ directory = null, sourcePath, bankPath, expe
 export function rollbackImportedSkill({ bankPath, id, backupPath = null }) {
   if (!SKILL_ID_PATTERN.test(String(id || ""))) throw new Error("ID de skill inválido para rollback.");
   const bankRoot = path.resolve(expandHome(bankPath || "~/Documents/opencode-skills"));
+  if (!fs.existsSync(bankRoot) || !fs.statSync(bankRoot).isDirectory()) {
+    throw new Error(`No existe la carpeta del banco: ${bankRoot}`);
+  }
   const targetDir = path.join(bankRoot, "skills", id);
-  if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true });
-  let restored = false;
+  let resolvedBackup = null;
   if (backupPath) {
     const backupsRoot = path.join(bankRoot, ".backups");
-    const resolvedBackup = path.resolve(expandHome(backupPath));
-    if (!isInside(backupsRoot, resolvedBackup)) throw new Error("Ruta de backup inválida.");
-    if (fs.existsSync(resolvedBackup)) {
-      fs.cpSync(resolvedBackup, targetDir, { recursive: true, force: true });
-      restored = true;
+    resolvedBackup = path.resolve(expandHome(backupPath));
+    if (!isInside(backupsRoot, resolvedBackup) || normalizePathCase(backupsRoot) === normalizePathCase(resolvedBackup)) {
+      throw new Error("Ruta de backup inválida.");
+    }
+    if (!fs.existsSync(resolvedBackup) || !fs.statSync(resolvedBackup).isDirectory()) {
+      throw new Error("No existe el backup indicado; no se modificó el banco.");
     }
   }
-  return { ok: true, restored, targetPath: targetDir };
+  // Se prepara la restauración en staging antes de tocar la skill actual.
+  let stagingDir = null;
+  if (resolvedBackup) {
+    stagingDir = path.join(bankRoot, "skills", `.rollback-${id}-${process.pid}-${Date.now()}`);
+    fs.mkdirSync(path.dirname(stagingDir), { recursive: true });
+    fs.cpSync(resolvedBackup, stagingDir, { recursive: true, force: true });
+  }
+  try {
+    if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true });
+    if (stagingDir) {
+      try {
+        fs.renameSync(stagingDir, targetDir);
+        stagingDir = null;
+      } catch {
+        // Si el rename falla, se intenta restaurar por copia desde el backup validado.
+        fs.cpSync(resolvedBackup, targetDir, { recursive: true, force: true });
+      }
+    }
+  } finally {
+    try {
+      if (stagingDir && fs.existsSync(stagingDir)) fs.rmSync(stagingDir, { recursive: true, force: true });
+    } catch {
+      /* limpieza best-effort */
+    }
+  }
+  return { ok: true, restored: Boolean(backupPath), targetPath: targetDir };
 }

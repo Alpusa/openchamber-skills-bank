@@ -2,8 +2,11 @@ import { aggregateUsage } from "../domain/usage.js";
 import { activeEntries, activeTokensFor, allProjectSkills } from "../domain/skills.js";
 import { formatLastUsed, formatTokens } from "./format.js";
 import { confirmAction, showToast } from "./feedback.js";
+import { t } from "./i18n.js";
 
-const DAY_NAMES = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
+function dayNames() {
+  return [0, 1, 2, 3, 4, 5, 6].map((index) => t(`day.${index}`));
+}
 
 export function renderUsage(app) {
   const { state, els } = app;
@@ -12,6 +15,7 @@ export function renderUsage(app) {
   const effectiveScope = state.directory ? state.usageScope : "all";
   const skillsById = Object.fromEntries(allProjectSkills(state).map((skill) => [skill.id, skill]));
   const now = Date.now();
+  const names = dayNames();
   const baseAgg = aggregateUsage(state.usageEvents, {
     skillsById,
     project: state.directory,
@@ -21,9 +25,9 @@ export function renderUsage(app) {
   });
   const hasSliceFilter = Boolean(state.usageSlot || state.usageDay);
   const filterLabel = state.usageSlot
-    ? `${DAY_NAMES[state.usageSlot.day]} ${String(state.usageSlot.hour).padStart(2, "0")}:00`
+    ? `${names[state.usageSlot.day]} ${String(state.usageSlot.hour).padStart(2, "0")}:00`
     : state.usageDay
-      ? `Día ${state.usageDay}`
+      ? t("usage.dayFilter", { day: state.usageDay })
       : "";
   const agg = hasSliceFilter
     ? aggregateUsage(state.usageEvents, {
@@ -45,11 +49,11 @@ export function renderUsage(app) {
   period.id = "usagePeriod";
   period.className = "text-input";
   period.dataset.focusKey = "usage-period";
-  period.setAttribute("aria-label", "Periodo de uso");
+  period.setAttribute("aria-label", t("usage.periodAria"));
   for (const days of [7, 30, 90, 180, 365]) {
     const opt = document.createElement("option");
     opt.value = String(days);
-    opt.textContent = `Últimos ${days} días`;
+    opt.textContent = t("usage.lastDays", { days });
     opt.selected = state.usageRange === days;
     period.appendChild(opt);
   }
@@ -64,15 +68,15 @@ export function renderUsage(app) {
   scope.id = "usageScope";
   scope.className = "text-input";
   scope.dataset.focusKey = "usage-scope";
-  scope.setAttribute("aria-label", "Alcance de uso");
+  scope.setAttribute("aria-label", t("usage.scopeAria"));
   const optProject = document.createElement("option");
   optProject.value = "project";
-  optProject.textContent = "Proyecto actual";
+  optProject.textContent = t("scope.project");
   optProject.disabled = !state.directory;
   optProject.selected = effectiveScope === "project";
   const optAll = document.createElement("option");
   optAll.value = "all";
-  optAll.textContent = "Todos los proyectos";
+  optAll.textContent = t("scope.all");
   optAll.selected = effectiveScope === "all";
   scope.append(optProject, optAll);
   scope.addEventListener("change", () => {
@@ -90,27 +94,31 @@ export function renderUsage(app) {
   importBtn.type = "button";
   importBtn.className = "btn small";
   importBtn.dataset.focusKey = "usage-import";
-  importBtn.textContent = state.importing ? "Importando…" : "Importar historial";
-  importBtn.title = "Lee la base local de OpenCode e importa las llamadas históricas a skills del banco";
+  importBtn.textContent = state.importing ? t("import.importing") : t("usage.import");
+  importBtn.title = t("usage.importTitle");
   importBtn.disabled = state.importing || state.loading || state.usageLoading;
   importBtn.addEventListener("click", () => void app.actions.importHistory());
   const clearBtn = document.createElement("button");
   clearBtn.type = "button";
   clearBtn.className = "btn small danger-ghost";
   clearBtn.dataset.focusKey = "usage-clear";
-  clearBtn.textContent = "Borrar historial";
+  clearBtn.textContent = t("usage.clear");
   clearBtn.disabled = state.usageLoading || state.importing;
-  clearBtn.title = "Elimina el historial local de uso (no afecta a las skills)";
+  clearBtn.title = t("usage.clearTitleAttr");
   clearBtn.addEventListener("click", () => app.actions.clearUsageHistory());
   const copyBtn = document.createElement("button");
   copyBtn.type = "button";
   copyBtn.className = "btn small";
   copyBtn.dataset.focusKey = "usage-copy";
-  copyBtn.textContent = "Copiar informe";
-  copyBtn.title = "Copia un resumen en texto del uso del periodo y filtro actuales";
+  copyBtn.textContent = t("usage.copy");
+  copyBtn.title = t("usage.copyTitle");
   copyBtn.disabled = state.usageLoading || state.importing;
   copyBtn.addEventListener("click", () =>
-    void app.actions.copyUsageReport(agg, effectiveScope === "project" ? "Proyecto actual" : "Todos los proyectos", filterLabel),
+    void app.actions.copyUsageReport(
+      agg,
+      effectiveScope === "project" ? t("scope.project") : t("scope.all"),
+      filterLabel,
+    ),
   );
   actions.append(copyBtn, importBtn, clearBtn);
   toolbar.append(controls, actions);
@@ -121,12 +129,12 @@ export function renderUsage(app) {
     filterBar.className = "usage-filter-bar";
     const pill = document.createElement("span");
     pill.className = "usage-filter-pill";
-    pill.textContent = `Filtro activo: ${filterLabel}`;
+    pill.textContent = t("usage.filterActive", { label: filterLabel });
     const clearFilter = document.createElement("button");
     clearFilter.type = "button";
     clearFilter.className = "btn small";
     clearFilter.dataset.focusKey = "usage-clear-filter";
-    clearFilter.textContent = "Quitar filtro";
+    clearFilter.textContent = t("usage.removeFilter");
     clearFilter.addEventListener("click", () => {
       state.usageSlot = null;
       state.usageDay = null;
@@ -140,7 +148,7 @@ export function renderUsage(app) {
   if (state.usageErrors.length) {
     const warn = document.createElement("div");
     warn.className = "banner error";
-    warn.textContent = `No se pudo leer parte del historial local: ${state.usageErrors.join(" · ")}`;
+    warn.textContent = t("usage.errors", { errors: state.usageErrors.join(" · ") });
     els.usageContent.appendChild(warn);
   }
 
@@ -182,9 +190,21 @@ export function renderUsage(app) {
     return card;
   };
   cards.append(
-    makeCard("Invocaciones", String(agg.totalLoads), `${agg.autoCount} auto · ${agg.manualCount} manual`),
-    makeCard("Skill más usada", top ? top.id : "—", top ? `${top.total} usos · ${formatTokens(top.estTokens)} tok est.` : "sin registros en el periodo"),
-    makeCard("Activas sin uso", String(unusedActive.length), unusedActive.length ? `ahorrarías ${formatTokens(unusedTokens)}/sesión` : "sin skills activas sin uso"),
+    makeCard(t("usage.cardInvocations"), String(agg.totalLoads), `${agg.autoCount} auto · ${agg.manualCount} manual`),
+    makeCard(
+      t("usage.cardTopSkill"),
+      top ? top.id : "—",
+      top
+        ? t("usage.cardTopSub", { count: top.total, tokens: formatTokens(top.estTokens) })
+        : t("usage.cardNoRecords"),
+    ),
+    makeCard(
+      t("usage.cardUnused"),
+      String(unusedActive.length),
+      unusedActive.length
+        ? t("usage.cardUnusedSave", { tokens: formatTokens(unusedTokens) })
+        : t("usage.cardUnusedNone"),
+    ),
   );
   els.usageContent.appendChild(cards);
 
@@ -195,15 +215,15 @@ export function renderUsage(app) {
     empty.className = "empty-state";
     const strong = document.createElement("strong");
     if (hasSliceFilter) {
-      strong.textContent = `Sin invocaciones en ${filterLabel}`;
+      strong.textContent = t("usage.noLoadsFiltered", { label: filterLabel });
       empty.appendChild(strong);
       const text = document.createElement("span");
-      text.textContent = "Prueba con otra celda o día, o quita el filtro para ver todo el periodo.";
+      text.textContent = t("usage.noLoadsFilteredHint");
       empty.appendChild(text);
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "btn small";
-      btn.textContent = "Quitar filtro";
+      btn.textContent = t("usage.removeFilter");
       btn.addEventListener("click", () => {
         state.usageSlot = null;
         state.usageDay = null;
@@ -212,13 +232,9 @@ export function renderUsage(app) {
       });
       empty.appendChild(btn);
     } else {
-      strong.textContent = "Aún no hay invocaciones en este periodo";
+      strong.textContent = t("usage.noLoadsTitle");
       empty.appendChild(strong);
-      const steps = [
-        "Invoca una skill desde su detalle para registrarla siempre.",
-        "Instala el plugin (permiso «Añadir un plugin a OpenCode») para registrar cargas automáticas.",
-        "Importa el historial anterior si ya usabas skills.",
-      ];
+      const steps = [t("usage.step1"), t("usage.step2"), t("usage.step3")];
       for (const text of steps) {
         const p = document.createElement("span");
         p.textContent = text;
@@ -227,7 +243,7 @@ export function renderUsage(app) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "btn small primary";
-      btn.textContent = state.importing ? "Importando…" : "Importar historial";
+      btn.textContent = state.importing ? t("import.importing") : t("usage.import");
       btn.disabled = state.importing;
       btn.addEventListener("click", () => void app.actions.importHistory());
       empty.appendChild(btn);
@@ -235,14 +251,13 @@ export function renderUsage(app) {
     box.appendChild(empty);
     els.usageContent.appendChild(box);
   } else {
-    const unusedBankIds = unusedActive.filter((s) => state.skills.some((bank) => bank.id === s.id)).map((s) => s.id);
     const manualInactive = agg.ranking.filter((r) => r.manual > 0 && !state.active.has(r.id));
 
     if (unusedActive.length || manualInactive.length) {
       const box = document.createElement("div");
       box.className = "usage-box";
       const title = document.createElement("h3");
-      title.textContent = "Sugerencias";
+      title.textContent = t("usage.suggestions");
       box.appendChild(title);
       const list = document.createElement("div");
       list.className = "insight-list";
@@ -252,32 +267,45 @@ export function renderUsage(app) {
         const text = document.createElement("p");
         text.className = "insight";
         const b = document.createElement("b");
-        b.textContent = `${unusedActive.length} skill${unusedActive.length === 1 ? "" : "s"} activa${unusedActive.length === 1 ? "" : "s"} sin uso en ${agg.rangeDays} días: `;
-        text.append(b, document.createTextNode(`${unusedActive.slice(0, 5).map((s) => s.id).join(", ")}${unusedActive.length > 5 ? "…" : ""}. Podrías desactivarla${unusedActive.length === 1 ? "" : "s"} para ahorrar ~${unusedTokens} tokens/sesión.`));
+        b.textContent = t("usage.unusedInsightTitle", { count: unusedActive.length, days: agg.rangeDays });
+        text.append(
+          b,
+          document.createTextNode(
+            `${unusedActive.slice(0, 5).map((s) => s.id).join(", ")}${unusedActive.length > 5 ? "…" : ""}. ${t(
+              "usage.unusedInsightBody",
+              { count: unusedActive.length, tokens: unusedTokens },
+            )}`,
+          ),
+        );
         item.appendChild(text);
-        if (unusedBankIds.length && state.directory) {
+        if (state.directory) {
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "btn small";
-          btn.textContent = "Desactivar sin uso";
+          btn.textContent = t("usage.deactivateUnused");
           btn.dataset.focusKey = "insight-deactivate-unused";
           btn.disabled = state.saving;
           btn.addEventListener("click", async () => {
             const active = activeEntries(state);
-            const target = new Set(unusedBankIds);
+            const target = new Set(unusedActive.map((s) => s.id));
             const next = new Set([...state.active].filter((id) => !target.has(id)));
             const removed = active.filter((s) => target.has(s.id));
+            if (!removed.length) return;
             const ok = await confirmAction(app, {
-              title: "¿Desactivar las skills activas sin uso?",
-              body: `Se desactivarán ${removed.length} skill${removed.length === 1 ? "" : "s"} del banco: ${removed.map((s) => s.id).join(", ")}.\nAhorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesión.`,
-              confirmLabel: "Desactivar",
+              title: t("usage.deactivateUnusedTitle"),
+              body: t("usage.deactivateUnusedBody", {
+                count: removed.length,
+                ids: removed.map((s) => s.id).join(", "),
+                tokens: formatTokens(activeTokensFor(removed)),
+              }),
+              confirmLabel: t("usage.deactivateUnusedConfirm"),
               danger: true,
             });
             if (!ok) return;
             const saved = await app.actions.persistActive(next, { silent: true });
             if (saved) {
-              showToast(app, `Desactivadas ${removed.length} skill${removed.length === 1 ? "" : "s"} sin uso.`, "success", {
-                actionLabel: "Deshacer",
+              showToast(app, t("usage.deactivatedUnused", { count: removed.length }), "success", {
+                actionLabel: t("common.undo"),
                 onAction: () => app.actions.undoActive(),
                 duration: 7000,
               });
@@ -293,8 +321,13 @@ export function renderUsage(app) {
         const text = document.createElement("p");
         text.className = "insight";
         const b = document.createElement("b");
-        b.textContent = "Uso manual en skills inactivas: ";
-        text.append(b, document.createTextNode(`${manualInactive.slice(0, 5).map((r) => r.id).join(", ")}. Podrías activarlas si las usas con frecuencia.`));
+        b.textContent = t("usage.manualInsightTitle");
+        text.append(
+          b,
+          document.createTextNode(
+            `${manualInactive.slice(0, 5).map((r) => r.id).join(", ")}. ${t("usage.manualInsightBody")}`,
+          ),
+        );
         item.appendChild(text);
         if (state.directory) {
           const ids = manualInactive.map((r) => r.id).filter((id) => state.skills.some((s) => s.id === id));
@@ -302,15 +335,15 @@ export function renderUsage(app) {
             const btn = document.createElement("button");
             btn.type = "button";
             btn.className = "btn small";
-            btn.textContent = "Activar estas";
+            btn.textContent = t("usage.activateThese");
             btn.dataset.focusKey = "insight-activate-manual";
             btn.disabled = state.saving;
             btn.addEventListener("click", async () => {
               const next = new Set([...state.active, ...ids]);
               const saved = await app.actions.persistActive(next, { silent: true });
               if (saved) {
-                showToast(app, `Activadas ${ids.length} skill${ids.length === 1 ? "" : "s"} con uso manual.`, "success", {
-                  actionLabel: "Deshacer",
+                showToast(app, t("usage.activatedManual", { count: ids.length }), "success", {
+                  actionLabel: t("common.undo"),
                   onAction: () => app.actions.undoActive(),
                   duration: 7000,
                 });
@@ -331,12 +364,12 @@ export function renderUsage(app) {
     const rankBox = document.createElement("div");
     rankBox.className = "usage-box";
     const rankTitle = document.createElement("h3");
-    rankTitle.textContent = "Ranking de uso";
+    rankTitle.textContent = t("usage.rankingTitle");
     rankBox.appendChild(rankTitle);
     const rankHint = document.createElement("div");
     rankHint.className = "hint";
     rankHint.style.marginBottom = "4px";
-    rankHint.textContent = "Toca una skill para abrir su detalle.";
+    rankHint.textContent = t("usage.rankingHint");
     rankBox.appendChild(rankHint);
     const maxCount = Math.max(1, ...agg.ranking.map((r) => r.total));
     const rankLimit = compact ? 8 : 15;
@@ -345,7 +378,7 @@ export function renderUsage(app) {
       row.type = "button";
       row.className = "rank-row";
       row.dataset.focusKey = `rank:${item.id}`;
-      row.title = `Abrir detalle de ${item.id}`;
+      row.title = t("usage.openDetailTitle", { id: item.id });
       row.addEventListener("click", () => app.actions.openSkillFromUsage(item.id));
       const pos = document.createElement("span");
       pos.className = "rank-pos";
@@ -355,7 +388,11 @@ export function renderUsage(app) {
       name.textContent = item.id;
       const meta = document.createElement("span");
       meta.className = "rank-meta";
-      meta.textContent = `${item.total} usos · ${formatTokens(item.estTokens)} tok · ${formatLastUsed(item.lastUsed)}`;
+      meta.textContent = t("usage.rankMeta", {
+        count: item.total,
+        tokens: formatTokens(item.estTokens),
+        last: formatLastUsed(item.lastUsed),
+      });
       const bar = document.createElement("div");
       bar.className = "rank-bar";
       const fill = document.createElement("i");
@@ -368,7 +405,7 @@ export function renderUsage(app) {
       const more = document.createElement("div");
       more.className = "hint";
       more.style.marginTop = "6px";
-      more.textContent = `Mostrando ${rankLimit} de ${agg.ranking.length} skills usadas.`;
+      more.textContent = t("usage.moreRanking", { shown: rankLimit, total: agg.ranking.length });
       rankBox.appendChild(more);
     }
     grid.appendChild(rankBox);
@@ -382,7 +419,7 @@ export function renderUsage(app) {
     const heatBox = document.createElement("div");
     heatBox.className = "usage-box";
     const heatTitle = document.createElement("h3");
-    heatTitle.textContent = "¿En qué momentos? (hora local)";
+    heatTitle.textContent = t("usage.heatTitle");
     heatBox.appendChild(heatTitle);
     let maxHeat = 0;
     let peakHeat = { day: 0, hour: 0, value: 0 };
@@ -394,23 +431,27 @@ export function renderUsage(app) {
       }
     }
     const heatSummary = peakHeat.value
-      ? `Mayor actividad: ${DAY_NAMES[peakHeat.day]} ${String(peakHeat.hour).padStart(2, "0")}:00 · ${peakHeat.value} uso${peakHeat.value === 1 ? "" : "s"}`
-      : "Sin actividad en el periodo";
+      ? t("usage.heatSummary", {
+          day: names[peakHeat.day],
+          hour: String(peakHeat.hour).padStart(2, "0"),
+          count: peakHeat.value,
+        })
+      : t("usage.noActivity");
     const heatHint = document.createElement("div");
     heatHint.className = "hint";
     heatHint.style.marginBottom = "4px";
-    heatHint.textContent = "Toca una celda para filtrar el uso por día y hora.";
+    heatHint.textContent = t("usage.heatHint");
     heatBox.appendChild(heatHint);
     const heatWrap = document.createElement("div");
     heatWrap.className = "heatmap-wrap";
     const heat = document.createElement("div");
     heat.className = "heatmap";
     heat.setAttribute("role", "group");
-    heat.setAttribute("aria-label", `Mapa de calor de uso por día y hora. ${heatSummary}`);
+    heat.setAttribute("aria-label", t("usage.heatAria", { summary: heatSummary }));
     for (let d = 0; d < 7; d++) {
       const label = document.createElement("span");
       label.className = "heat-label";
-      label.textContent = DAY_NAMES[d];
+      label.textContent = names[d];
       heat.appendChild(label);
       for (let h = 0; h < 24; h++) {
         const value = baseAgg.heatmap[d][h];
@@ -422,10 +463,10 @@ export function renderUsage(app) {
           const pct = Math.max(22, Math.round((value / Math.max(1, maxHeat)) * 100));
           cell.style.background = `color-mix(in srgb, var(--accent) ${pct}%, transparent)`;
         }
-        const slotLabel = `${DAY_NAMES[d]} ${String(h).padStart(2, "0")}:00`;
+        const slotLabel = `${names[d]} ${String(h).padStart(2, "0")}:00`;
         cell.dataset.focusKey = `heat:${d}:${h}`;
-        cell.title = `${slotLabel} · ${value} uso${value === 1 ? "" : "s"}`;
-        cell.setAttribute("aria-label", `${slotLabel}: ${value} uso${value === 1 ? "" : "s"}. Toca para filtrar.`);
+        cell.title = t("usage.cellTitle", { slot: slotLabel, count: value });
+        cell.setAttribute("aria-label", t("usage.cellAria", { slot: slotLabel, count: value }));
         cell.setAttribute("aria-pressed", String(Boolean(selected)));
         if (value) {
           cell.addEventListener("click", () => {
@@ -454,13 +495,13 @@ export function renderUsage(app) {
     heatBox.appendChild(heatWrap);
     const legend = document.createElement("div");
     legend.className = "heat-legend";
-    legend.textContent = "Menos ";
+    legend.textContent = t("usage.less");
     for (const pct of [14, 40, 70, 100]) {
       const sw = document.createElement("i");
       sw.style.background = `color-mix(in srgb, var(--accent) ${pct}%, transparent)`;
       legend.appendChild(sw);
     }
-    legend.append(document.createTextNode(" Más"));
+    legend.append(document.createTextNode(t("usage.more")));
     heatBox.appendChild(legend);
     const heatFoot = document.createElement("div");
     heatFoot.className = "hint";
@@ -474,13 +515,13 @@ export function renderUsage(app) {
     const trendTitle = document.createElement("h3");
     trendTitle.textContent =
       baseAgg.rangeDays > baseAgg.trend.length
-        ? `Tendencia · últimos ${baseAgg.trend.length} días (del periodo de ${baseAgg.rangeDays})`
-        : `Tendencia · últimos ${baseAgg.trend.length} días`;
+        ? t("usage.trendTitleLong", { shown: baseAgg.trend.length, days: baseAgg.rangeDays })
+        : t("usage.trendTitle", { days: baseAgg.trend.length });
     trendBox.appendChild(trendTitle);
     const trendHint = document.createElement("div");
     trendHint.className = "hint";
     trendHint.style.marginBottom = "4px";
-    trendHint.textContent = "Toca un día para filtrar el uso por fecha.";
+    trendHint.textContent = t("usage.trendHint");
     trendBox.appendChild(trendHint);
     const trend = document.createElement("div");
     trend.className = "trend";
@@ -500,8 +541,8 @@ export function renderUsage(app) {
       const selected = state.usageDay === point.day;
       col.className = `trend-col${point.count === maxTrend && point.count > 0 ? " is-peak" : ""}${selected ? " selected" : ""}`;
       col.dataset.focusKey = `trend:${point.day}`;
-      col.title = `${point.day} · ${point.count} uso${point.count === 1 ? "" : "s"}`;
-      col.setAttribute("aria-label", `${point.day}: ${point.count} uso${point.count === 1 ? "" : "s"}. Toca para filtrar por día.`);
+      col.title = t("usage.trendColTitle", { day: point.day, count: point.count });
+      col.setAttribute("aria-label", t("usage.trendColAria", { day: point.day, count: point.count }));
       col.setAttribute("aria-pressed", String(selected));
       if (point.count > 0) {
         col.addEventListener("click", () => {
@@ -529,11 +570,10 @@ export function renderUsage(app) {
     trendFoot.className = "hint";
     trendFoot.style.marginTop = "6px";
     trendFoot.textContent = peakTrend.count
-      ? `Pico: ${peakTrend.day} (${peakTrend.count} uso${peakTrend.count === 1 ? "" : "s"}) · Total: ${trendTotal}`
-      : "Sin uso en el periodo.";
+      ? t("usage.trendPeak", { day: peakTrend.day, count: peakTrend.count, total: trendTotal })
+      : t("usage.trendNone");
     trendBox.appendChild(trendFoot);
     rightCol.appendChild(trendBox);
-
 
     grid.appendChild(rightCol);
     els.usageContent.appendChild(grid);
@@ -542,10 +582,9 @@ export function renderUsage(app) {
   const privacy = document.createElement("details");
   privacy.className = "privacy-note";
   const summary = document.createElement("summary");
-  summary.textContent = "Privacidad y retención";
+  summary.textContent = t("usage.privacyTitle");
   const p = document.createElement("p");
-  p.textContent =
-    "Historial local en ~/.opencode-skills-bank/usage: solo IDs de skill, hora, proyecto, sesión y origen; nunca prompts ni contenido. Retención: 90 días. El historial anterior se importa con «Importar historial».";
+  p.textContent = t("usage.privacyBody");
   privacy.append(summary, p);
   els.usageContent.appendChild(privacy);
 }

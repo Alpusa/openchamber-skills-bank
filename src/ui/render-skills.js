@@ -1,11 +1,16 @@
 import { filteredSkills, selectedSkill, skillUsageAllTime } from "../domain/skills.js";
 import { formatLastUsed, formatTokens } from "./format.js";
+import { t } from "./i18n.js";
+import { categoryLabel } from "./render-overview.js";
 
 export function renderList(app) {
   const { state, els } = app;
   const filtered = filteredSkills(state);
   const total = state.skills.length;
-  els.resultCount.textContent = filtered.length === total ? `${total} skills` : `${filtered.length} de ${total} skills`;
+  els.resultCount.textContent =
+    filtered.length === total
+      ? t("list.countSame", { total })
+      : t("list.countFiltered", { filtered: filtered.length, total });
   els.list.innerHTML = "";
   if (state.loading) {
     els.list.setAttribute("aria-busy", "true");
@@ -23,22 +28,22 @@ export function renderList(app) {
     const strong = document.createElement("strong");
     const text = document.createElement("span");
     if (total) {
-      strong.textContent = "Sin resultados";
-      const q = state.query.trim() ? ` para «${state.query.trim()}»` : "";
-      text.textContent = `Ninguna skill coincide${q} con los filtros actuales.`;
+      strong.textContent = t("list.noResults");
+      const q = state.query.trim() ? t("list.noResultsFor", { query: state.query.trim() }) : "";
+      text.textContent = t("list.noMatches", { forQuery: q });
       const clear = document.createElement("button");
       clear.type = "button";
       clear.className = "btn small";
-      clear.textContent = "Limpiar búsqueda y filtros";
+      clear.textContent = t("list.clearFilters");
       clear.addEventListener("click", () => app.actions.clearFilters());
       empty.append(strong, text, clear);
     } else {
-      strong.textContent = "Este banco aún no tiene skills";
-      text.textContent = "Revisa que la ruta contenga skills/, packages.json y catalog.json.";
+      strong.textContent = t("list.emptyTitle");
+      text.textContent = t("list.emptyText");
       const review = document.createElement("button");
       review.type = "button";
       review.className = "btn small";
-      review.textContent = "Revisar ruta del banco";
+      review.textContent = t("list.reviewBank");
       review.addEventListener("click", () => app.actions.openPanel("bank"));
       empty.append(strong, text, review);
     }
@@ -68,22 +73,22 @@ export function renderList(app) {
     idEl.textContent = skill.id;
     const catBadge = document.createElement("span");
     catBadge.className = "badge cat";
-    catBadge.textContent = skill.category || "otros";
+    catBadge.textContent = categoryLabel(skill.category);
     const tokenBadge = document.createElement("span");
     tokenBadge.className = "badge tok";
     tokenBadge.textContent = formatTokens(skill.descriptionTokens);
-    tokenBadge.title = "Tokens estimados de nombre + descripción por sesión";
+    tokenBadge.title = t("detail.costTitle");
     top.append(idEl, catBadge, tokenBadge);
     if (skill.broken) {
       const warn = document.createElement("span");
       warn.className = "badge warn";
-      warn.textContent = skill.missingDescription ? "sin descripción" : ">1024";
-      warn.title = "Revisa el frontmatter de esta skill";
+      warn.textContent = skill.missingDescription ? t("badge.noDescription") : ">1024";
+      warn.title = t("badge.checkFrontmatter");
       top.appendChild(warn);
     }
     const desc = document.createElement("span");
     desc.className = "skill-desc";
-    desc.textContent = skill.description || "(sin descripción)";
+    desc.textContent = skill.description || t("list.noDescription");
     main.append(top, desc);
 
     const side = document.createElement("div");
@@ -93,14 +98,14 @@ export function renderList(app) {
     switchBtn.className = `switch${active ? " on" : ""}`;
     switchBtn.setAttribute("role", "switch");
     switchBtn.setAttribute("aria-checked", String(active));
-    switchBtn.setAttribute("aria-label", `${active ? "Desactivar" : "Activar"} ${skill.id}`);
-    switchBtn.title = active ? "Activa: visible para el modelo" : "Inactiva: oculta al modelo (0 tokens)";
+    switchBtn.setAttribute("aria-label", t(active ? "switch.deactivateAria" : "switch.activateAria", { id: skill.id }));
+    switchBtn.title = active ? t("switch.activeTitle") : t("switch.inactiveTitle");
     switchBtn.dataset.focusKey = `switch:${skill.id}`;
     switchBtn.disabled = state.saving || !state.directory;
     switchBtn.addEventListener("click", () => app.actions.toggleSkill(skill.id, !active));
     const tag = document.createElement("span");
     tag.className = `state-tag${active ? " on" : ""}`;
-    tag.textContent = active ? "Activa" : "Inactiva";
+    tag.textContent = active ? t("common.active") : t("common.inactive");
     side.append(switchBtn, tag);
 
     row.append(main, side);
@@ -116,7 +121,7 @@ export function renderDetail(app) {
   if (!skill) {
     const empty = document.createElement("div");
     empty.className = "detail-empty";
-    empty.textContent = "Selecciona una skill para ver su detalle y su SKILL.md.";
+    empty.textContent = t("detail.select");
     els.detailBody.appendChild(empty);
     return;
   }
@@ -132,18 +137,21 @@ export function renderDetail(app) {
   stateRow.className = "detail-state";
   const statePill = document.createElement("span");
   statePill.className = `status-pill ${active ? "ok" : "neutral"}`;
-  statePill.textContent = active ? "Activa" : "Inactiva";
+  statePill.textContent = active ? t("common.active") : t("common.inactive");
   const cost = document.createElement("span");
   cost.className = "detail-cost";
-  cost.textContent = `${formatTokens(skill.descriptionTokens)}/sesión · cuerpo ${formatTokens(skill.bodyTokens)}`;
-  cost.title = "Coste estimado de nombre + descripción por sesión y del cuerpo al invocarla";
+  cost.textContent = t("detail.cost", {
+    desc: formatTokens(skill.descriptionTokens),
+    body: formatTokens(skill.bodyTokens),
+  });
+  cost.title = t("detail.costTitle");
   const sw = document.createElement("button");
   sw.type = "button";
   sw.id = "detailSwitch";
   sw.className = `switch${active ? " on" : ""}`;
   sw.setAttribute("role", "switch");
   sw.setAttribute("aria-checked", String(active));
-  sw.setAttribute("aria-label", `${active ? "Desactivar" : "Activar"} ${skill.id}`);
+  sw.setAttribute("aria-label", t(active ? "switch.deactivateAria" : "switch.activateAria", { id: skill.id }));
   sw.dataset.focusKey = "detail-switch";
   sw.disabled = state.saving || !state.directory;
   sw.addEventListener("click", () => app.actions.toggleSkill(skill.id, !active));
@@ -153,15 +161,13 @@ export function renderDetail(app) {
 
   const desc = document.createElement("p");
   desc.className = "detail-desc";
-  desc.textContent = skill.description || "(sin descripción)";
+  desc.textContent = skill.description || t("list.noDescription");
   els.detailBody.appendChild(desc);
 
   if (skill.broken) {
     const warn = document.createElement("div");
     warn.className = "banner error";
-    warn.textContent = skill.missingDescription
-      ? "Esta skill no tiene descripción en el frontmatter; no se anunciará correctamente al modelo."
-      : "La descripción supera 1024 caracteres; OpenCode podría omitirla o fallar al cargarla.";
+    warn.textContent = skill.missingDescription ? t("detail.missingDescription") : t("detail.longDescription");
     els.detailBody.appendChild(warn);
   }
 
@@ -169,18 +175,23 @@ export function renderDetail(app) {
   const dl = document.createElement("dl");
   dl.className = "meta-grid";
   const rows = [
-    ["Uso", usage.count ? `${usage.count} invocación${usage.count === 1 ? "" : "es"} · ${formatLastUsed(usage.last)}` : "Sin registros de uso"],
-    ["Categoría", skill.category || "otros"],
-    ["Licencia", skill.license || "—"],
-    ["Origen", skill.origin || "—"],
+    [
+      t("tabs.usage"),
+      usage.count
+        ? t("detail.usage", { count: usage.count, last: formatLastUsed(usage.last) })
+        : t("detail.noUsage"),
+    ],
+    [t("detail.category"), categoryLabel(skill.category)],
+    [t("detail.license"), skill.license || "—"],
+    [t("detail.origin"), skill.origin || "—"],
   ];
-  if (skill.tip) rows.push(["Tip", skill.tip]);
-  rows.push(["Ruta", `${state.bankPath}/skills/${skill.id}`]);
+  if (skill.tip) rows.push([t("detail.tip"), skill.tip]);
+  rows.push([t("detail.path"), `${state.bankPath}/skills/${skill.id}`]);
   for (const [label, value] of rows) {
     const dt = document.createElement("dt");
     dt.textContent = label;
     const dd = document.createElement("dd");
-    if (label === "Ruta") dd.className = "mono";
+    if (label === t("detail.path")) dd.className = "mono";
     dd.textContent = value;
     dl.append(dt, dd);
   }
@@ -191,14 +202,14 @@ export function renderDetail(app) {
   const invokeBtn = document.createElement("button");
   invokeBtn.type = "button";
   invokeBtn.className = "btn primary";
-  invokeBtn.textContent = state.invoking ? "Invocando…" : "Invocar en el chat";
+  invokeBtn.textContent = state.invoking ? t("detail.invoking") : t("detail.invoke");
   invokeBtn.disabled = !state.directory || state.invoking;
-  invokeBtn.title = "Coloca las instrucciones de esta skill en el cuadro de chat sin enviarlas";
+  invokeBtn.title = t("detail.invokeTitle");
   invokeBtn.addEventListener("click", () => app.actions.invokeSkill(skill));
   const copyBtn = document.createElement("button");
   copyBtn.type = "button";
   copyBtn.className = "btn";
-  copyBtn.textContent = "Copiar ID";
+  copyBtn.textContent = t("detail.copyId");
   copyBtn.addEventListener("click", () => app.actions.copyId(skill));
   actions.append(invokeBtn, copyBtn);
   els.detailBody.appendChild(actions);
@@ -206,8 +217,8 @@ export function renderDetail(app) {
   const hint = document.createElement("p");
   hint.className = "detail-hint";
   hint.textContent = active
-    ? "Activa: el modelo puede cargarla sola (~" + Math.max(0, skill.descriptionTokens) + " tok/sesión). «Invocar» la carga manualmente en el chat."
-    : "Inactiva: 0 tokens y oculta al modelo. «Invocar» coloca sus instrucciones en el cuadro de chat sin enviarlas.";
+    ? t("detail.hintActive", { tokens: Math.max(0, skill.descriptionTokens) })
+    : t("detail.hintInactive");
   els.detailBody.appendChild(hint);
 
   const previewBlock = document.createElement("details");
@@ -215,13 +226,13 @@ export function renderDetail(app) {
   previewBlock.open = true;
   const summary = document.createElement("summary");
   summary.className = "section-label";
-  summary.textContent = "Vista previa · SKILL.md";
+  summary.textContent = t("detail.preview");
   previewBlock.appendChild(summary);
 
   if (state.previewLoading && state.previewId === skill.id) {
     const loading = document.createElement("div");
     loading.className = "hint";
-    loading.textContent = "Cargando SKILL.md...";
+    loading.textContent = t("detail.loadingPreview");
     previewBlock.appendChild(loading);
   } else if (state.previewError && state.previewId === skill.id) {
     const err = document.createElement("div");

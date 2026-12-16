@@ -1,5 +1,7 @@
 # Formato del banco de skills
 
+[English](../en/bank-format.md) · **Español**
+
 La extensión espera un banco local con esta estructura. El banco es la fuente de verdad; la extensión no guarda copias propias de las skills (salvo el respaldo de reemplazos descrito abajo).
 
 ```text
@@ -62,7 +64,7 @@ Campos añadidos por **Importar al banco** (sin borrar los anteriores):
 
 | Campo | Significado |
 |---|---|
-| `origin` | Se fija en `imported` para skills clonadas. |
+| `origin` | Se fija en `imported` para skills importadas. |
 | `license` | `license` del frontmatter, o `ver archivo de licencia incluido (…)`, o `unverified`. |
 | `credits.source` | Ruta original desde la que se copió/movió. |
 | `credits.note` | Fecha, modo (`copiada`/`movida`), licencia detectada y aviso de verificar términos antes de redistribuir. |
@@ -72,7 +74,7 @@ Campos añadidos por **Importar al banco** (sin borrar los anteriores):
 | `checksum` | SHA-256 del árbol de archivos copiados (integridad). |
 | `licenseFiles` | Archivos de licencia/aviso detectados en la raíz de la skill (p. ej. `LICENSE`, `NOTICE`). |
 
-La extensión actualiza `catalog.json` conservando el resto de IDs y claves.
+La extensión actualiza `catalog.json` conservando el resto de IDs y claves. Si el archivo existe pero no es un JSONC válido (o su campo `skills` no es un objeto), la importación se cancela, se revierte la copia en el banco y no se sobrescribe el catálogo.
 
 ## `packages.json`
 
@@ -105,7 +107,7 @@ Desde **Proyecto** se puede importar una skill detectada fuera del banco o una r
 1. **Revisar**: muestra ID destino, origen, destino, cantidad de archivos, tamaño, licencia detectada y archivos de licencia.
 2. **Solo copiar** (por defecto): copia el árbol completo y verifica su SHA-256; el origen queda intacto.
 3. **Mover y quitar**: copia, verifica integridad, actualiza `catalog.json` y solo entonces elimina el origen tras comprobar que sigue teniendo el mismo checksum. Si falla el catálogo, se revierte la copia (restaurando el backup si lo había) y no se borra el origen. Se rechaza si el origen es un enlace/junction o si no se puede verificar la ruta real.
-4. Si el ID ya existe en el banco: se pide confirmación y se guarda la versión anterior en `.backups/<id>-<timestamp>/` antes de reemplazar.
+4. Si el ID ya existe en el banco: se pide confirmación y la versión anterior se mueve a `.backups/<id>-<timestamp>/` antes de reemplazar.
 5. La importación se registra en `catalog.json`; `.backups/` queda fuera de `skills/` y nunca se anuncia a OpenCode.
 
 ### Respaldo legal y licencias

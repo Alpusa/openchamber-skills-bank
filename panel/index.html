@@ -74,11 +74,27 @@
       .brand-mark { width: 30px; height: 30px; flex: 0 0 auto; display: block; border-radius: 8px; }
       h1 { font-size: var(--fs-md); margin: 0; line-height: 1.15; font-weight: 650; }
       .project-line { font-size: var(--fs-xs); color: var(--sb-muted); max-width: min(60ch, 100%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .topbar-actions { display: flex; gap: var(--s-2); align-items: center; flex: 0 0 auto; }
+      .topbar-actions { display: flex; gap: 6px; align-items: center; flex: 0 0 auto; }
+      .topbar-btn { height: 34px; }
+      .topbar-actions .topbar-btn.btn.icon-text { padding: 0 10px; border-radius: 8px; background: var(--sb-surface-2); gap: 6px; }
+      .topbar-actions .iconbtn { background: var(--sb-surface-2); border-radius: 8px; }
+      .topbar-actions .topbar-btn.btn.icon-text:hover:not(:disabled), .topbar-btn:hover:not(:disabled), .lang-select:hover:not(:disabled), .iconbtn:hover:not(:disabled) { background: var(--sb-surface-3); }
+      .btn-ico { width: 15px; height: 15px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+      .iconbtn.is-loading .btn-ico { animation: sb-spin 0.9s linear infinite; }
+      @keyframes sb-spin { to { transform: rotate(360deg); } }
+      .lang-wrap { position: relative; display: inline-flex; align-items: center; flex: 0 0 auto; }
+      .lang-globe, .lang-chevron { position: absolute; pointer-events: none; color: var(--sb-muted); }
+      .lang-globe { left: 9px; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+      .lang-chevron { right: 8px; width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+      .lang-select { appearance: none; -webkit-appearance: none; height: 34px; min-height: 34px; padding: 0 25px 0 28px; font-size: var(--fs-xs); font-weight: 550; width: auto; border-radius: 8px; border: 1px solid var(--sb-line); background: var(--sb-surface-2); color: var(--sb-text); cursor: pointer; }
+      body[data-layout="compact"] .lang-globe { display: none; }
+      body[data-layout="compact"] .lang-select { padding: 0 21px 0 9px; max-width: 84px; }
+      body[data-layout="compact"] .lang-chevron { right: 6px; }
       .btn { border: 1px solid var(--sb-line); background: transparent; color: var(--sb-text); border-radius: var(--r-sm); padding: 6px 10px; line-height: 1.2; white-space: nowrap; }
       .btn:hover:not(:disabled) { background: var(--sb-surface-3); }
       .btn.primary { background: var(--sb-accent); color: var(--sb-accent-fg); border-color: transparent; font-weight: 600; }
       .btn.primary:hover:not(:disabled) { filter: brightness(1.06); background: var(--sb-accent); }
+      .btn.primary:disabled { background: var(--sb-surface-3); color: var(--sb-muted); border-color: var(--sb-line-soft); opacity: 1; filter: none; }
       .btn.danger { color: var(--sb-bad-ink); }
       .btn.danger-solid { background: var(--sb-bad); color: #fff; border-color: transparent; font-weight: 600; }
       .btn.danger-ghost { color: var(--sb-bad-ink); border-color: transparent; background: transparent; }
@@ -349,9 +365,10 @@
       body[data-layout="compact"] .kpis,
       body[data-layout="compact"] .expanded-tabs,
       body[data-layout="compact"] .sidebar { display: none !important; }
-      body[data-layout="compact"] .project-line { max-width: 190px; }
+      body[data-layout="compact"] .project-line { max-width: 170px; }
       body[data-layout="compact"] .btn-label { display: none; }
-      body[data-layout="compact"] .btn.icon-text { width: 36px; height: 36px; padding: 0; justify-content: center; }
+      body[data-layout="compact"] .btn.icon-text { width: 34px; height: 34px; padding: 0; justify-content: center; }
+      body[data-layout="compact"] .topbar-actions .topbar-btn.btn.icon-text { width: 34px; padding: 0; }
       body[data-layout="compact"] .manage-grid { grid-template-columns: minmax(0, 1fr); }
       body[data-layout="compact"] .detail { display: none; }
       body[data-layout="compact"] .detail.open { display: flex; position: absolute; inset: 0; z-index: 30; background: var(--background, Canvas); border-radius: var(--r-md); }
@@ -365,6 +382,11 @@
       @media (max-width: 560px) {
         .usage-cards { grid-template-columns: 1fr !important; }
         .usage-card:last-child:nth-child(odd) { grid-column: auto !important; }
+      }
+      @media (max-width: 360px) {
+        body[data-layout="compact"] .project-line { display: none; }
+        body[data-layout="compact"] .topbar-actions { gap: 4px; }
+        body[data-layout="compact"] .lang-select { max-width: 76px; }
       }
     </style>
   </head>
@@ -387,139 +409,150 @@
           </svg>
           <div style="min-width:0">
             <h1>Skills Bank</h1>
-            <div id="project" class="project-line" title="">Sin proyecto abierto</div>
+            <div id="project" class="project-line" title="" data-i18n="project.none">Sin proyecto abierto</div>
           </div>
         </div>
         <div class="topbar-actions">
-          <button id="helpBtn" class="btn small icon-text" type="button" aria-expanded="false" aria-controls="helpPanel" aria-label="¿Cómo funciona?" title="¿Cómo funciona?">
-            <span class="ico" aria-hidden="true">?</span><span class="btn-label">¿Cómo funciona?</span>
+          <div class="lang-wrap">
+            <svg class="lang-globe" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.5 12h17M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
+            <select id="langSelect" class="lang-select" aria-label="Idioma" data-i18n-aria-label="lang.aria" title="Idioma" data-i18n-title="lang.aria">
+              <option value="auto" data-i18n="lang.auto">Auto</option>
+              <option value="es" data-i18n="lang.es">Español</option>
+              <option value="en" data-i18n="lang.en">English</option>
+            </select>
+            <svg class="lang-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </div>
+          <button id="helpBtn" class="btn small icon-text topbar-btn" type="button" aria-expanded="false" aria-controls="helpPanel" aria-label="¿Cómo funciona?" data-i18n-aria-label="help.title" title="¿Cómo funciona?" data-i18n-title="help.title">
+            <svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.2a2.5 2.5 0 1 1 3.7 2.1c-.9.5-1.3 1-1.3 1.9"/><path d="M12 17h.01"/></svg><span class="btn-label" data-i18n="help.title">¿Cómo funciona?</span>
           </button>
-          <button id="bankBtn" class="btn small icon-text" type="button" aria-expanded="false" aria-controls="bankPanel" aria-label="Ruta del banco" title="Ruta del banco">
-            <span class="ico" aria-hidden="true">⚙</span><span class="btn-label">Ruta del banco</span>
+          <button id="bankBtn" class="btn small icon-text topbar-btn" type="button" aria-expanded="false" aria-controls="bankPanel" aria-label="Ruta del banco" data-i18n-aria-label="bank.title" title="Ruta del banco" data-i18n-title="bank.title">
+            <svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2.2h7.5A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/></svg><span class="btn-label" data-i18n="bank.title">Ruta del banco</span>
           </button>
-          <button id="refreshBtn" class="iconbtn" type="button" title="Recargar banco, proyecto y uso" aria-label="Recargar banco, proyecto y uso">↻</button>
+          <button id="refreshBtn" class="iconbtn topbar-btn" type="button" title="Recargar banco, proyecto y uso" data-i18n-title="topbar.refresh" aria-label="Recargar banco, proyecto y uso" data-i18n-aria-label="topbar.refresh">
+            <svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4v7h-7"/></svg>
+          </button>
         </div>
       </header>
 
-      <section id="bankPanel" class="disclosure" hidden aria-label="Ruta del banco">
+      <section id="bankPanel" class="disclosure" hidden aria-label="Ruta del banco" data-i18n-aria-label="bank.title">
         <div class="disclosure-head">
-          <h3>Ruta del banco</h3>
-          <button id="bankClose" class="iconbtn" type="button" aria-label="Cerrar ruta del banco">✕</button>
+          <h3 data-i18n="bank.title">Ruta del banco</h3>
+          <button id="bankClose" class="iconbtn" type="button" aria-label="Cerrar ruta del banco" data-i18n-aria-label="bank.close">✕</button>
         </div>
         <div class="bank-row">
-          <input id="bankPath" class="text-input" type="text" spellcheck="false" placeholder="~/Documents/opencode-skills" aria-label="Ruta del banco de skills" />
-          <button id="saveBank" class="btn primary small" type="button">Guardar ruta</button>
-          <button id="reloadBank" class="btn small" type="button">Recargar banco</button>
+          <input id="bankPath" class="text-input" type="text" spellcheck="false" placeholder="~/Documents/opencode-skills" aria-label="Ruta del banco de skills" data-i18n-aria-label="bank.pathAria" />
+          <button id="saveBank" class="btn primary small" type="button" data-i18n="bank.save">Guardar ruta</button>
+          <button id="reloadBank" class="btn small" type="button" data-i18n="bank.reload">Recargar banco</button>
         </div>
         <div id="bankError" class="banner error" role="alert" hidden style="margin-top:6px"></div>
-        <div class="hint" style="margin-top: 6px">Rutas soportadas: <code>~/Documents/opencode-skills</code> o <code>~/opencode-skills</code>. Debe contener <code>skills/</code>, <code>packages.json</code> y <code>catalog.json</code>.</div>
+        <div class="hint" style="margin-top: 6px" data-i18n-html="bank.hint">Rutas soportadas: <code>~/Documents/opencode-skills</code> o <code>~/opencode-skills</code>. Debe contener <code>skills/</code>, <code>packages.json</code> y <code>catalog.json</code>.</div>
       </section>
 
-      <section id="helpPanel" class="disclosure" hidden aria-label="¿Cómo funciona?">
+      <section id="helpPanel" class="disclosure" hidden aria-label="¿Cómo funciona?" data-i18n-aria-label="help.title">
         <div class="disclosure-head">
-          <h3>¿Cómo funciona?</h3>
-          <button id="helpClose" class="iconbtn" type="button" aria-label="Cerrar ayuda">✕</button>
+          <h3 data-i18n="help.title">¿Cómo funciona?</h3>
+          <button id="helpClose" class="iconbtn" type="button" aria-label="Cerrar ayuda" data-i18n-aria-label="help.close">✕</button>
         </div>
         <div class="help-grid">
-          <div class="help-item"><b>Activa</b><span>OpenCode la anuncia al modelo; cuesta solo nombre + descripción por sesión y puede invocarse automáticamente.</span></div>
-          <div class="help-item"><b>Inactiva</b><span>Se oculta al modelo con una regla <code>deny</code> para su ID: 0 tokens de sesión.</span></div>
-          <div class="help-item"><b>Invocar</b><span>Lectura manual bajo demanda: coloca las instrucciones de la skill en el cuadro de chat sin enviarlas.</span></div>
+          <div class="help-item"><b data-i18n="help.active.title">Activa</b><span data-i18n="help.active.text">OpenCode la anuncia al modelo; cuesta solo nombre + descripción por sesión y puede invocarse automáticamente.</span></div>
+          <div class="help-item"><b data-i18n="help.inactive.title">Inactiva</b><span data-i18n-html="help.inactive.text">Se oculta al modelo con una regla <code>deny</code> para su ID: 0 tokens de sesión.</span></div>
+          <div class="help-item"><b data-i18n="help.invoke.title">Invocar</b><span data-i18n="help.invoke.text">Lectura manual bajo demanda: coloca las instrucciones de la skill en el cuadro de chat sin enviarlas.</span></div>
         </div>
-        <div class="hint" style="margin-top: 8px">La extensión escribe reglas explícitas por ID para las skills gestionadas en <code>.opencode/opencode.json(c)</code>; conserva el resto de la configuración y no toca skills externas sin permiso. Archivo actual: <span id="configPathLabel" class="mono">.opencode/opencode.json</span>.</div>
+        <div class="hint" style="margin-top: 8px"><span data-i18n-html="help.note">La extensión escribe reglas explícitas por ID para las skills gestionadas en <code>.opencode/opencode.json(c)</code>; conserva el resto de la configuración y no toca skills externas sin permiso. Archivo actual:</span> <span id="configPathLabel" class="mono">.opencode/opencode.json</span>.</div>
       </section>
 
       <div id="error" class="banner error" role="alert" hidden>
         <div class="banner-body">
-          <strong id="errorTitle">No se pudo completar la acción</strong>
+          <strong id="errorTitle" data-i18n="error.defaultTitle">No se pudo completar la acción</strong>
           <p id="errorText"></p>
-          <details id="errorDetails" hidden><summary>Detalle técnico</summary><code id="errorCode"></code></details>
+          <details id="errorDetails" hidden><summary data-i18n="error.technical">Detalle técnico</summary><code id="errorCode"></code></details>
         </div>
         <div class="banner-actions">
-          <button id="errorRetry" class="btn small" type="button" hidden>Reintentar</button>
-          <button id="errorDismiss" class="iconbtn" type="button" aria-label="Cerrar aviso">✕</button>
+          <button id="errorRetry" class="btn small" type="button" hidden data-i18n="common.retry">Reintentar</button>
+          <button id="errorDismiss" class="iconbtn" type="button" aria-label="Cerrar aviso" data-i18n-aria-label="toast.closeAria">✕</button>
         </div>
       </div>
 
       <div id="projectNotice" class="callout" hidden role="status">
-        <strong>Sin proyecto abierto.</strong>
-        <span>Abre un proyecto en OpenChamber para activar skills y guardar la configuración. Puedes explorar el banco y el uso de todos los proyectos.</span>
+        <strong data-i18n="projectNotice.title">Sin proyecto abierto.</strong>
+        <span data-i18n="projectNotice.body">Abre un proyecto en OpenChamber para activar skills y guardar la configuración. Puedes explorar el banco y el uso de todos los proyectos.</span>
       </div>
 
-      <section id="compactSummary" class="compact-summary" aria-label="Resumen de tokens">
-        <div class="summary-main"><span><b id="cActive">0</b> de <span id="cTotal">0</span> activas</span><strong id="cTokens">~0 tok/sesión</strong></div>
-        <div id="cMeterWrap" class="meter" role="progressbar" aria-label="Presupuesto de tokens por sesión" aria-valuemin="0" aria-valuemax="2000" aria-valuenow="0"><i id="cMeter"></i><span class="meter-mark"></span></div>
+      <section id="compactSummary" class="compact-summary" aria-label="Resumen de tokens" data-i18n-aria-label="summary.aria">
+        <div class="summary-main"><span><b id="cActive">0</b> <span data-i18n="summary.of">de</span> <span id="cTotal">0</span> <span data-i18n="summary.active">activas</span></span><strong id="cTokens">~0 tok/sesión</strong></div>
+        <div id="cMeterWrap" class="meter" role="progressbar" aria-label="Presupuesto de tokens por sesión" data-i18n-aria-label="budget.aria" aria-valuemin="0" aria-valuemax="2000" aria-valuenow="0"><i id="cMeter"></i><span class="meter-mark"></span></div>
         <div class="summary-foot"><span id="cBudget" class="status-pill ok">Óptimo</span><span id="cSavings">ahorro estimado ~0</span></div>
       </section>
 
-      <section id="kpis" class="kpis" aria-label="Resumen del banco">
-        <article class="kpi"><span class="kpi-label">Skills activas</span><strong id="kpiActive">0 de 0</strong><span id="kpiActiveSub" class="kpi-sub">—</span></article>
+      <section id="kpis" class="kpis" aria-label="Resumen del banco" data-i18n-aria-label="kpi.bankSummary">
+        <article class="kpi"><span class="kpi-label" data-i18n="kpi.active">Skills activas</span><strong id="kpiActive">0 de 0</strong><span id="kpiActiveSub" class="kpi-sub">—</span></article>
         <article id="kpiTokensCard" class="kpi kpi-tokens">
-          <div class="kpi-head"><span class="kpi-label">Tokens por sesión</span><span id="kpiBudgetBadge" class="status-pill ok">Óptimo</span></div>
+          <div class="kpi-head"><span class="kpi-label" data-i18n="kpi.tokens">Tokens por sesión</span><span id="kpiBudgetBadge" class="status-pill ok">Óptimo</span></div>
           <strong id="kpiTokens">~0</strong>
-          <div id="kpiMeterWrap" class="meter" role="progressbar" aria-label="Presupuesto de tokens por sesión" aria-valuemin="0" aria-valuemax="2000" aria-valuenow="0"><i id="kpiMeter"></i><span class="meter-mark"></span></div>
+          <div id="kpiMeterWrap" class="meter" role="progressbar" aria-label="Presupuesto de tokens por sesión" data-i18n-aria-label="budget.aria" aria-valuemin="0" aria-valuemax="2000" aria-valuenow="0"><i id="kpiMeter"></i><span class="meter-mark"></span></div>
           <span id="kpiTokensSub" class="kpi-sub">—</span>
         </article>
-        <article class="kpi"><span class="kpi-label">Ahorro estimado</span><strong id="kpiSavings">~0</strong><span id="kpiSavingsSub" class="kpi-sub">—</span></article>
-        <article class="kpi"><span class="kpi-label">Paquetes</span><strong id="kpiPackages">0</strong><span id="kpiPackagesSub" class="kpi-sub">—</span></article>
+        <article class="kpi"><span class="kpi-label" data-i18n="kpi.savings">Ahorro estimado</span><strong id="kpiSavings">~0</strong><span id="kpiSavingsSub" class="kpi-sub">—</span></article>
+        <article class="kpi"><span class="kpi-label" data-i18n="kpi.packages">Paquetes</span><strong id="kpiPackages">0</strong><span id="kpiPackagesSub" class="kpi-sub">—</span></article>
       </section>
 
-      <nav id="compactTabs" class="tabs compact-tabs" aria-label="Secciones">
-        <button class="tab" type="button" data-ctab="skills" aria-current="page">Skills <span id="ctabSkills" class="tab-count">0</span></button>
-        <button class="tab" type="button" data-ctab="packages">Paquetes <span id="ctabPackages" class="tab-count">0</span></button>
-        <button class="tab" type="button" data-ctab="project">Proyecto<span id="ctabProject" class="tab-count"></span></button>
-        <button class="tab" type="button" data-ctab="usage">Uso</button>
+      <nav id="compactTabs" class="tabs compact-tabs" aria-label="Secciones" data-i18n-aria-label="tabs.sections">
+        <button class="tab" type="button" data-ctab="skills" aria-current="page"><span data-i18n="tabs.skills">Skills</span> <span id="ctabSkills" class="tab-count">0</span></button>
+        <button class="tab" type="button" data-ctab="packages"><span data-i18n="tabs.packages">Paquetes</span> <span id="ctabPackages" class="tab-count">0</span></button>
+        <button class="tab" type="button" data-ctab="project"><span data-i18n="tabs.project">Proyecto</span><span id="ctabProject" class="tab-count"></span></button>
+        <button class="tab" type="button" data-ctab="usage" data-i18n="tabs.usage">Uso</button>
       </nav>
 
-      <nav id="expandedTabs" class="expanded-tabs" aria-label="Vistas">
-        <button class="etab" type="button" data-etab="manage" aria-current="page">Skills</button>
-        <button class="etab" type="button" data-etab="project">Proyecto<span id="etabProject" class="tab-count"></span></button>
-        <button class="etab" type="button" data-etab="usage">Uso</button>
+      <nav id="expandedTabs" class="expanded-tabs" aria-label="Vistas" data-i18n-aria-label="tabs.views">
+        <button class="etab" type="button" data-etab="manage" aria-current="page" data-i18n="tabs.skills">Skills</button>
+        <button class="etab" type="button" data-etab="project"><span data-i18n="tabs.project">Proyecto</span><span id="etabProject" class="tab-count"></span></button>
+        <button class="etab" type="button" data-etab="usage" data-i18n="tabs.usage">Uso</button>
       </nav>
 
       <main class="main-area">
         <div id="managePane" class="manage-grid" data-pane="manage">
-          <aside id="sidebar" class="sidebar" aria-label="Paquetes">
-            <div class="sidebar-head"><span>Paquetes</span><span id="packageCount" class="muted" style="font-weight:400"></span></div>
+          <aside id="sidebar" class="sidebar" aria-label="Paquetes" data-i18n-aria-label="packages.title">
+            <div class="sidebar-head"><span data-i18n="packages.title">Paquetes</span><span id="packageCount" class="muted" style="font-weight:400"></span></div>
             <div id="packages" class="packages"></div>
-            <div class="hint">Reemplazar cambia las skills del banco activas · Añadir suma sin quitar.</div>
+            <div class="hint" data-i18n="packages.hint">Reemplazar cambia las skills del banco activas · Añadir suma sin quitar.</div>
           </aside>
 
-          <section class="content" aria-label="Lista de skills">
+          <section class="content" aria-label="Lista de skills" data-i18n-aria-label="list.aria">
             <div class="content-controls">
               <div class="content-toolbar">
-                <div class="content-title"><h2>Skills</h2><span id="resultCount" class="result-count"></span><button id="undoBtn" class="btn small" type="button" hidden title="Restaura la activación y gestión anteriores">Deshacer</button></div>
+                <div class="content-title"><h2 data-i18n="tabs.skills">Skills</h2><span id="resultCount" class="result-count"></span><button id="undoBtn" class="btn small" type="button" hidden title="Restaura la activación y gestión anteriores" data-i18n-title="undo.title" data-i18n="common.undo">Deshacer</button></div>
                 <details class="bulk-menu" id="bulkMenu">
-                  <summary class="btn small" aria-label="Acciones masivas">Acciones masivas ▾</summary>
+                  <summary class="btn small" aria-label="Acciones masivas" data-i18n-aria-label="bulk.aria" data-i18n="bulk.menu">Acciones masivas ▾</summary>
                   <div class="menu" role="menu">
-                    <button id="activateVisible" type="button">Activar visibles</button>
-                    <button id="deactivateVisible" type="button">Desactivar visibles</button>
+                    <button id="activateVisible" type="button" data-i18n="bulk.activateVisible">Activar visibles</button>
+                    <button id="deactivateVisible" type="button" data-i18n="bulk.deactivateVisible">Desactivar visibles</button>
                     <div class="menu-sep" role="separator"></div>
-                    <button id="deactivateAll" class="danger" type="button">Desactivar todas las activas</button>
+                    <button id="deactivateAll" class="danger" type="button" data-i18n="bulk.deactivateAll">Desactivar todas las activas</button>
                   </div>
                 </details>
               </div>
-              <div class="search-row"><input id="search" class="text-input" type="search" placeholder="Buscar por nombre, categoría o descripción" spellcheck="false" aria-label="Buscar por nombre, categoría o descripción" /></div>
+              <div class="search-row"><input id="search" class="text-input" type="search" placeholder="Buscar por nombre, categoría o descripción" data-i18n-placeholder="search.placeholder" spellcheck="false" aria-label="Buscar por nombre, categoría o descripción" data-i18n-aria-label="search.placeholder" /></div>
               <div id="stateFilters" class="chips"></div>
               <div class="filters-row">
-                <select id="categorySelect" class="text-input" aria-label="Filtrar por categoría"></select>
-                <select id="sortSelect" class="text-input" aria-label="Ordenar skills">
-                  <option value="name">ID (A–Z)</option>
-                  <option value="tokens">Tokens (mayor a menor)</option>
-                  <option value="active">Activadas primero</option>
+                <select id="categorySelect" class="text-input" aria-label="Filtrar por categoría" data-i18n-aria-label="filter.categoryAria"></select>
+                <select id="sortSelect" class="text-input" aria-label="Ordenar skills" data-i18n-aria-label="sort.aria">
+                  <option value="name" data-i18n="sort.name">ID (A–Z)</option>
+                  <option value="tokens" data-i18n="sort.tokens">Tokens (mayor a menor)</option>
+                  <option value="active" data-i18n="sort.active">Activadas primero</option>
                 </select>
               </div>
             </div>
-            <div id="list" class="skill-list" role="list" aria-label="Skills del banco"></div>
+            <div id="list" class="skill-list" role="list" aria-label="Skills del banco" data-i18n-aria-label="list.ariaBank"></div>
           </section>
 
-          <aside id="detailPane" class="detail" aria-label="Detalle de la skill">
-            <div class="detail-head"><button id="closeDetail" class="iconbtn close-detail-btn" type="button" aria-label="Volver al listado" title="Volver">←</button><span>Detalle</span></div>
+          <aside id="detailPane" class="detail" aria-label="Detalle de la skill" data-i18n-aria-label="detail.aria">
+            <div class="detail-head"><button id="closeDetail" class="iconbtn close-detail-btn" type="button" aria-label="Volver al listado" data-i18n-aria-label="detail.backAria" title="Volver" data-i18n-title="detail.backTitle">←</button><span data-i18n="detail.title">Detalle</span></div>
             <div id="detailBody" class="detail-body"></div>
           </aside>
         </div>
 
         <section id="packagesPane" class="pane" data-pane="packages" hidden>
-          <div class="pane-head"><h2>Paquetes</h2><span class="hint">Reemplazar cambia las skills del banco activas · Añadir suma sin quitar.</span></div>
+          <div class="pane-head"><h2 data-i18n="packages.title">Paquetes</h2><span class="hint" data-i18n="packages.hint">Reemplazar cambia las skills del banco activas · Añadir suma sin quitar.</span></div>
           <div id="packagesCompact" class="packages-full"></div>
         </section>
 
@@ -534,34 +567,34 @@
 
       <dialog id="confirmDialog" class="confirm-dialog" aria-labelledby="confirmTitle">
         <form method="dialog">
-          <h2 id="confirmTitle">Confirmar</h2>
+          <h2 id="confirmTitle" data-i18n="confirm.title">Confirmar</h2>
           <p id="confirmBody"></p>
           <div class="dialog-actions">
-            <button id="confirmCancel" class="btn" value="cancel" type="submit">Cancelar</button>
-            <button id="confirmOk" class="btn primary" value="confirm" type="submit">Confirmar</button>
+            <button id="confirmCancel" class="btn" value="cancel" type="submit" data-i18n="common.cancel">Cancelar</button>
+            <button id="confirmOk" class="btn primary" value="confirm" type="submit" data-i18n="common.confirm">Confirmar</button>
           </div>
         </form>
       </dialog>
 
       <dialog id="importDialog" class="confirm-dialog import-dialog" aria-labelledby="importTitle">
         <div class="import-body">
-          <h2 id="importTitle">Importar skill al banco</h2>
-          <p class="hint">Copia la carpeta completa de la skill (SKILL.md, referencias, scripts, assets y licencias) al banco y la registra en <code>catalog.json</code>. El original no se toca si eliges “Solo copiar”.</p>
-          <label class="field-label" for="importSource">Ruta de la skill (carpeta o <code>SKILL.md</code>)</label>
-          <input id="importSource" class="text-input" type="text" spellcheck="false" placeholder=".opencode/skills/mi-skill o C:\ruta\mi-skill" />
-          <label class="field-label" for="importId">ID en el banco <span class="muted">(opcional)</span></label>
-          <input id="importId" class="text-input" type="text" spellcheck="false" placeholder="se detecta del nombre de la carpeta" />
-          <label class="field-label" for="importMode">Modo de importación</label>
+          <h2 id="importTitle" data-i18n="import.title">Importar skill al banco</h2>
+          <p class="hint" data-i18n-html="import.desc">Copia la carpeta completa de la skill (SKILL.md, referencias, scripts, assets y licencias) al banco y la registra en <code>catalog.json</code>. El original no se toca si eliges “Solo copiar”.</p>
+          <label class="field-label" for="importSource" data-i18n-html="import.sourceLabel">Ruta de la skill (carpeta o <code>SKILL.md</code>)</label>
+          <input id="importSource" class="text-input" type="text" spellcheck="false" placeholder=".opencode/skills/mi-skill o C:\ruta\mi-skill" data-i18n-placeholder="import.sourcePlaceholder" />
+          <label class="field-label" for="importId" data-i18n-html="import.idLabel">ID en el banco <span class="muted">(opcional)</span></label>
+          <input id="importId" class="text-input" type="text" spellcheck="false" placeholder="se detecta del nombre de la carpeta" data-i18n-placeholder="import.idPlaceholder" />
+          <label class="field-label" for="importMode" data-i18n="import.modeLabel">Modo de importación</label>
           <select id="importMode" class="text-input">
-            <option value="copy">Solo copiar (recomendado)</option>
-            <option value="move">Mover y quitar del proyecto</option>
+            <option value="copy" data-i18n="import.modeCopy">Solo copiar (recomendado)</option>
+            <option value="move" data-i18n="import.modeMove">Mover y quitar del proyecto</option>
           </select>
           <div id="importPreview" class="import-preview" hidden></div>
           <div id="importError" class="banner error" role="alert" hidden></div>
           <div class="dialog-actions">
-            <button id="importCancelBtn" class="btn" type="button">Cancelar</button>
-            <button id="importInspectBtn" class="btn" type="button">Revisar</button>
-            <button id="importConfirmBtn" class="btn primary" type="button" disabled>Importar al banco</button>
+            <button id="importCancelBtn" class="btn" type="button" data-i18n="import.cancel">Cancelar</button>
+            <button id="importInspectBtn" class="btn" type="button" data-i18n="import.review">Revisar</button>
+            <button id="importConfirmBtn" class="btn primary" type="button" disabled data-i18n="import.confirm">Importar al banco</button>
           </div>
         </div>
       </dialog>
@@ -569,7 +602,7 @@
       <div id="toast" class="toast" role="status" data-kind="info" hidden>
         <span id="toastMsg"></span>
         <button id="toastAction" class="btn small" type="button" hidden></button>
-        <button id="toastClose" class="iconbtn" type="button" aria-label="Cerrar notificación">✕</button>
+        <button id="toastClose" class="iconbtn" type="button" aria-label="Cerrar notificación" data-i18n-aria-label="toast.closeAria">✕</button>
       </div>
     </div>
     <script src="main.js"></script>
