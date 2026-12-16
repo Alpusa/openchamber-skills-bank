@@ -848,6 +848,12 @@ host.onReady((ctx) => {
   els.project.title = ctx.directory || "";
   const changed = state.directory !== ctx.directory;
   state.directory = ctx.directory;
+  if (ctx.directory) {
+    const parts = ctx.directory.replace(/[\\/]+$/, "").split(/[\\/]/);
+    els.project.textContent = parts[parts.length - 1] || ctx.directory;
+  } else {
+    els.project.textContent = "Sin proyecto abierto";
+  }
   if (changed || !state.initialized) {
     state.initialized = true;
     state.detailOpen = false;

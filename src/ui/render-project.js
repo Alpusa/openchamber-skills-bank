@@ -35,10 +35,20 @@ export function renderProject(app) {
       : "Cada skill gestionada se controla con su switch; las no gestionadas no se tocan.";
     banner.append(b, span);
     els.projectContent.appendChild(banner);
+  } else if (matched.length) {
+    const ok = document.createElement("div");
+    ok.className = "proj-banner success";
+    const b = document.createElement("b");
+    b.textContent = `${matched.length} skill${matched.length === 1 ? "" : "s"} del proyecto ya están en tu banco`;
+    const span = document.createElement("span");
+    span.textContent =
+      "Se detectaron en las fuentes del proyecto y están cubiertas por Skills Bank. Su estado Activa/Inactiva se controla desde Skills o desde el detalle.";
+    ok.append(b, span);
+    els.projectContent.appendChild(ok);
   } else {
     const ok = document.createElement("div");
-    ok.className = "proj-banner";
-    ok.innerHTML = "<b>Sin skills externas detectadas</b><span>Se revisaron .opencode/skills, .claude/skills, .agents/skills y las rutas locales configuradas.</span>";
+    ok.className = "proj-banner neutral";
+    ok.innerHTML = "<b>Sin skills del proyecto detectadas</b><span>Se revisaron .opencode/skills, .claude/skills, .agents/skills y las rutas locales configuradas.</span>";
     els.projectContent.appendChild(ok);
   }
 
@@ -124,10 +134,18 @@ export function renderProject(app) {
   }
 
   if (matched.length) {
-    const label = document.createElement("div");
-    label.className = "proj-section-title";
-    label.textContent = `También en tu banco (${matched.length})`;
-    els.projectContent.appendChild(label);
+    const details = document.createElement("details");
+    details.className = "proj-collapse";
+    details.open = matched.length <= 4;
+    const summary = document.createElement("summary");
+    summary.textContent = `También en tu banco (${matched.length}) · ${matched.length <= 4 ? "toca para contraer" : "toca para ver"}`;
+    details.appendChild(summary);
+    const note = document.createElement("div");
+    note.className = "proj-note";
+    note.style.marginBottom = "8px";
+    note.textContent =
+      "Estas skills existen en el proyecto y en el banco; las reglas de Skills Bank controlan su ID desde el banco.";
+    details.appendChild(note);
     const list = document.createElement("div");
     list.className = "proj-list";
     for (const skill of matched) {
@@ -149,14 +167,11 @@ export function renderProject(app) {
       const source = document.createElement("div");
       source.className = "proj-source";
       source.textContent = skill.path;
-      const note = document.createElement("div");
-      note.className = "proj-note";
-      note.textContent =
-        "Existe en el proyecto y en el banco; las reglas de Skills Bank controlan el ID desde el banco. Puedes activarla o desactivarla en Skills o en su detalle.";
-      card.append(head, source, note);
+      card.append(head, source);
       list.appendChild(card);
     }
-    els.projectContent.appendChild(list);
+    details.appendChild(list);
+    els.projectContent.appendChild(details);
   }
 
   if (unreadable.length) {

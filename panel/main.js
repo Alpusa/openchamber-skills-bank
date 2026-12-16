@@ -11648,10 +11648,19 @@ ${description}`),
       span.textContent = unmanaged.length ? "Puedes autorizar a Skills Bank para gestionar su visibilidad y consumo. Al permitirlo quedan inactivas (0 tokens) hasta que las actives con su switch. Gestionar solo a\xF1ade/quita reglas de permiso; no modifica archivos." : "Cada skill gestionada se controla con su switch; las no gestionadas no se tocan.";
       banner.append(b, span);
       els2.projectContent.appendChild(banner);
+    } else if (matched.length) {
+      const ok = document.createElement("div");
+      ok.className = "proj-banner success";
+      const b = document.createElement("b");
+      b.textContent = `${matched.length} skill${matched.length === 1 ? "" : "s"} del proyecto ya est\xE1n en tu banco`;
+      const span = document.createElement("span");
+      span.textContent = "Se detectaron en las fuentes del proyecto y est\xE1n cubiertas por Skills Bank. Su estado Activa/Inactiva se controla desde Skills o desde el detalle.";
+      ok.append(b, span);
+      els2.projectContent.appendChild(ok);
     } else {
       const ok = document.createElement("div");
-      ok.className = "proj-banner";
-      ok.innerHTML = "<b>Sin skills externas detectadas</b><span>Se revisaron .opencode/skills, .claude/skills, .agents/skills y las rutas locales configuradas.</span>";
+      ok.className = "proj-banner neutral";
+      ok.innerHTML = "<b>Sin skills del proyecto detectadas</b><span>Se revisaron .opencode/skills, .claude/skills, .agents/skills y las rutas locales configuradas.</span>";
       els2.projectContent.appendChild(ok);
     }
     if (external.length) {
@@ -11731,10 +11740,17 @@ ${description}`),
       els2.projectContent.appendChild(list);
     }
     if (matched.length) {
-      const label = document.createElement("div");
-      label.className = "proj-section-title";
-      label.textContent = `Tambi\xE9n en tu banco (${matched.length})`;
-      els2.projectContent.appendChild(label);
+      const details = document.createElement("details");
+      details.className = "proj-collapse";
+      details.open = matched.length <= 4;
+      const summary = document.createElement("summary");
+      summary.textContent = `Tambi\xE9n en tu banco (${matched.length}) \xB7 ${matched.length <= 4 ? "toca para contraer" : "toca para ver"}`;
+      details.appendChild(summary);
+      const note = document.createElement("div");
+      note.className = "proj-note";
+      note.style.marginBottom = "8px";
+      note.textContent = "Estas skills existen en el proyecto y en el banco; las reglas de Skills Bank controlan su ID desde el banco.";
+      details.appendChild(note);
       const list = document.createElement("div");
       list.className = "proj-list";
       for (const skill of matched) {
@@ -11756,13 +11772,11 @@ ${description}`),
         const source = document.createElement("div");
         source.className = "proj-source";
         source.textContent = skill.path;
-        const note = document.createElement("div");
-        note.className = "proj-note";
-        note.textContent = "Existe en el proyecto y en el banco; las reglas de Skills Bank controlan el ID desde el banco. Puedes activarla o desactivarla en Skills o en su detalle.";
-        card.append(head, source, note);
+        card.append(head, source);
         list.appendChild(card);
       }
-      els2.projectContent.appendChild(list);
+      details.appendChild(list);
+      els2.projectContent.appendChild(details);
     }
     if (unreadable.length) {
       const label = document.createElement("div");
@@ -13212,6 +13226,12 @@ Resumen/descripcion: ${skill.description}`;
     els.project.title = ctx.directory || "";
     const changed = state.directory !== ctx.directory;
     state.directory = ctx.directory;
+    if (ctx.directory) {
+      const parts = ctx.directory.replace(/[\\/]+$/, "").split(/[\\/]/);
+      els.project.textContent = parts[parts.length - 1] || ctx.directory;
+    } else {
+      els.project.textContent = "Sin proyecto abierto";
+    }
     if (changed || !state.initialized) {
       state.initialized = true;
       state.detailOpen = false;
