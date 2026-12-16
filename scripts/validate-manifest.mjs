@@ -31,6 +31,31 @@ if (missing.length) {
   console.error(`Faltan archivos declarados en el manifiesto: ${missing.join(", ")}`);
   process.exit(1);
 }
+// Mismas comprobaciones que openchamber-guest-check: scripts construidos y servicio autónomo.
+const panelHtml = fs.readFileSync(path.join(root, panel.entry), "utf8");
+for (const match of panelHtml.matchAll(/<script[^>]*\ssrc=["']([^"']+)["']/g)) {
+  const source = match[1];
+  if (!source || /^[a-z]+:/i.test(source)) continue;
+  if (source.endsWith(".ts")) {
+    console.error(`${panel.entry} carga ${source}; debe cargar el .js empaquetado.`);
+    process.exit(1);
+  }
+  if (!fs.existsSync(path.join(root, path.dirname(panel.entry), source))) {
+    console.error(`${panel.entry} carga ${source}, que no existe.`);
+    process.exit(1);
+  }
+}
+if (service && service.entry) {
+  const serviceCode = fs.readFileSync(path.join(root, service.entry), "utf8");
+  if (/from\s+["']@openchamber\/sdk/.test(serviceCode)) {
+    console.error(`${service.entry} todavía importa @openchamber/sdk; debe estar empaquetado.`);
+    process.exit(1);
+  }
+  if (!serviceCode.includes("OPENCHAMBER_SERVICE_PORT")) {
+    console.error(`${service.entry} no lee OPENCHAMBER_SERVICE_PORT; el host no podría arrancarlo.`);
+    process.exit(1);
+  }
+}
 console.log(
   `Manifest OK: ${panel.id} v${result.version || "?"} · engines.openchamber ${manifest.engines.openchamber} · archivos: ${declaredFiles.join(", ")}`,
 );

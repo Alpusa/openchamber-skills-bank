@@ -27,7 +27,8 @@ git diff --exit-code -- panel/main.js service/bundle.mjs
 
 - `npm test`: 29 tests covering domain rules, config/JSONC migration, discovery, usage aggregation, import/move/rollback, HTTP service security and i18n parity.
 - `npm run build`: regenerates both committed bundles; CI fails if they differ after build.
-- `npm run validate`: parses `package.json` with `@openchamber/sdk/schemas` (`parseManifestJson`) and checks that declared icon, panel, service and plugin entries exist.
+- `npm run validate`: parses `package.json` with `@openchamber/sdk/schemas` (`parseManifestJson`) and runs the same checks as `openchamber-guest-check`: declared icon, panel, service and plugin entries exist, panel loads a built `.js`, and the service bundle does not import `@openchamber/sdk` and reads `OPENCHAMBER_SERVICE_PORT`.
+- License: project is MIT (`LICENSE`); bundled third-party components are listed in `THIRD_PARTY_NOTICES.md`.
 - Confirm `git status` is clean except intended release changes.
 
 ## 2. Version and changelog

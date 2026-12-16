@@ -5,6 +5,7 @@
 OpenChamber extension to manage a personal skills bank per project using native OpenCode V2 configuration (`allow`/`deny` rules per skill ID, no custom skills server and no copied junctions).
 
 - Repository: <https://github.com/Alpusa/openchamber-skills-bank>
+- Install in OpenChamber: [Install Skills Bank](openchamber://extensions/install?url=https%3A%2F%2Fgithub.com%2FAlpusa%2Fopenchamber-skills-bank) · or paste the repository URL in **Settings → Extensions → Add**
 - Version: `0.6.0` · MIT License
 - Tested with OpenChamber `2.10.2` and OpenCode `2.4.6`
 
@@ -145,4 +146,4 @@ Before making the repository public or publishing a release, follow the full [Pu
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). Third-party components bundled with the extension are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The icon and brand assets are original; see the trademark note in [docs/en/brand.md](docs/en/brand.md).

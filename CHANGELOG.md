@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - **Bilingual UI**: Spanish and English interface with an `Auto` / `Español` / `English` selector in the top bar; preference stored per user, static and dynamic translations, plural rules and locale-aware date/number formatting.
 - **Bilingual repository**: English and Spanish READMEs, changelogs, architecture, bank format, brand, publishing guide and ADRs.
 - **Publishing guide** with pre-release checks, manifest validation, GitHub release steps, install/permissions checklist and post-release smoke test.
+- License review: MIT project license, install link in READMEs and `THIRD_PARTY_NOTICES.md` covering bundled `@openchamber/sdk`, `jsonc-parser` and `yaml`.
 - CLI `--lang es|en` option for `scripts/backfill-usage.mjs` help and output.
 - Top bar polish: consistent control height and style, SVG icons for help/path/reload, language selector with globe and chevron, loading spinner and improved disabled primary button contrast.
 - HTTP service integration tests (auth, path validation, inspect/import, finalize move, rollback), JSONC parsing tests, corrupt catalog test, rename failure test, wildcard rule tests and i18n parity/plural tests (29 tests total).

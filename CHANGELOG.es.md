@@ -10,6 +10,7 @@ Todos los cambios relevantes del proyecto se documentan aquí. El formato sigue 
 - **Interfaz bilingüe**: español e inglés con selector `Auto` / `Español` / `English` en la barra superior; preferencia guardada por usuario, traducciones estáticas y dinámicas, plurales y formato de fechas/números por idioma.
 - **Repositorio bilingüe**: README, changelog, arquitectura, formato del banco, marca, guía de publicación y ADRs en inglés y español.
 - **Guía de publicación** con checks previos, validación del manifiesto, pasos de release en GitHub, checklist de instalación/permisos y smoke test posterior.
+- Revisión de licencia: licencia MIT del proyecto, enlace de instalación en los README y `THIRD_PARTY_NOTICES.md` con `@openchamber/sdk`, `jsonc-parser` y `yaml` empaquetados.
 - Opción CLI `--lang es|en` para la ayuda y salida de `scripts/backfill-usage.mjs`.
 - Pulido de la barra superior: altura y estilo consistentes, iconos SVG para ayuda/ruta/recargar, selector de idioma con globo y chevrón, spinner de carga y mejor contraste de botones primarios deshabilitados.
 - Pruebas de integración HTTP del servicio (auth, validación de rutas, inspect/import, finalize move, rollback), JSONC, catálogo corrupto, fallo de rename, reglas wildcard y paridad/plurales i18n (29 pruebas en total).
