@@ -10665,10 +10665,20 @@ ${description}`),
     return `${y}-${m}-${d}`;
   }
   function aggregateUsage(events, options = {}) {
-    const { skillsById = {}, project = null, scope = "project", rangeDays = 30, now = Date.now() } = options;
+    const {
+      skillsById = {},
+      project = null,
+      scope = "project",
+      rangeDays = 30,
+      now = Date.now(),
+      slot = null,
+      day = null
+    } = options;
     const end = new Date(now);
     const start = now - rangeDays * 24 * 60 * 60 * 1e3;
     const filterProject = scope === "project" && project;
+    const filterSlot = slot && Number.isInteger(slot.day) && Number.isInteger(slot.hour) ? slot : null;
+    const filterDay = typeof day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null;
     const bySkill = /* @__PURE__ */ new Map();
     const heatmap = Array.from({ length: 7 }, () => Array(24).fill(0));
     const trendDays = Math.min(Math.max(1, rangeDays), 30);
@@ -10687,6 +10697,11 @@ ${description}`),
       if (!Number.isFinite(ts) || ts < start || ts > now + 6e4) continue;
       if (filterProject && !sameProject(event.project, project)) continue;
       const date = new Date(ts);
+      const dayIndex = (date.getDay() + 6) % 7;
+      const hour = date.getHours();
+      const key = localDayKey(date);
+      if (filterSlot && (dayIndex !== filterSlot.day || hour !== filterSlot.hour)) continue;
+      if (filterDay && key !== filterDay) continue;
       const trigger = event.trigger === "manual" ? "manual" : "auto";
       const skill = skillsById[event.skillId];
       const bodyTokens = Number(skill?.bodyTokens) || 0;
@@ -10708,9 +10723,7 @@ ${description}`),
       if (trigger === "manual") manualCount += 1;
       else autoCount += 1;
       if (event.project) projectSet.add(event.project);
-      const dayIndex = (date.getDay() + 6) % 7;
-      heatmap[dayIndex][date.getHours()] += 1;
-      const key = localDayKey(date);
+      heatmap[dayIndex][hour] += 1;
       if (key in daily) daily[key] += 1;
     }
     const ranking = [...bySkill.values()].sort((a, b) => b.total - a.total || a.id.localeCompare(b.id));
@@ -10737,6 +10750,7 @@ ${description}`),
   var DEFAULT_BANK = "~/Documents/opencode-skills";
   var BUDGET_WARN = 1e3;
   var BUDGET_BAD = 2e3;
+  var DAY_NAMES = ["Lun", "Mar", "Mi\xE9", "Jue", "Vie", "S\xE1b", "Dom"];
   var els = {
     project: document.querySelector("#project"),
     helpBtn: document.querySelector("#helpBtn"),
@@ -10859,6 +10873,8 @@ ${description}`),
     usageErrors: [],
     usageRange: 30,
     usageScope: "project",
+    usageSlot: null,
+    usageDay: null,
     usageLoading: false,
     importing: false,
     undo: null,
@@ -12183,18 +12199,73 @@ Resumen/descripcion: ${skill.description}`;
       els.projectContent.appendChild(list);
     }
   }
+  function openSkillFromUsage(id) {
+    const exists = state.skills.some((skill) => skill.id === id);
+    if (!exists) {
+      showToast(`\xAB${id}\xBB ya no est\xE1 en el banco actual.`, "info");
+      return;
+    }
+    state.selectedId = id;
+    state.detailOpen = true;
+    if (state.layout === "compact") {
+      state.compactTab = "skills";
+      pendingFocusKey = "detail-close";
+    } else {
+      pendingFocusKey = `row:${id}`;
+    }
+    saveUiState();
+    renderAll();
+    if (!state.previewCache.has(id)) void loadPreview(id);
+  }
+  async function copyUsageReport(agg, scopeLabel, filterLabel) {
+    const lines = [
+      "Skills Bank \u2014 Informe de uso",
+      `Periodo: \xFAltimos ${agg.rangeDays} d\xEDas`,
+      `Alcance: ${scopeLabel}`,
+      `Filtro: ${filterLabel || "ninguno"}`,
+      `Invocaciones: ${agg.totalLoads} (${agg.autoCount} auto \xB7 ${agg.manualCount} manual)`,
+      `Tokens estimados por uso: ${formatTokens(agg.ranking.reduce((sum, item) => sum + item.estTokens, 0))}`,
+      "",
+      "Ranking de uso:"
+    ];
+    if (!agg.ranking.length) lines.push("  (sin registros en el periodo)");
+    for (const [index, item] of agg.ranking.slice(0, 30).entries()) {
+      lines.push(
+        `${index + 1}. ${item.id} \u2014 ${item.total} usos (${item.auto} auto, ${item.manual} manual) \xB7 ${formatTokens(item.estTokens)} tok est. \xB7 \xFAltima ${formatLastUsed(item.lastUsed)}`
+      );
+    }
+    if (agg.ranking.length > 30) lines.push(`\u2026 y ${agg.ranking.length - 30} skills m\xE1s.`);
+    try {
+      await host.writeClipboard(lines.join("\n"));
+      showToast("Informe de uso copiado al portapapeles.", "success");
+    } catch (error) {
+      showToast(`No se pudo copiar el informe: ${errorText2(error)}`, "error");
+    }
+  }
   function renderUsage() {
     els.usageContent.innerHTML = "";
     const compact = state.layout === "compact";
     const effectiveScope = state.directory ? state.usageScope : "all";
     const skillsById = Object.fromEntries(allProjectSkills().map((skill) => [skill.id, skill]));
-    const agg = aggregateUsage(state.usageEvents, {
+    const now = Date.now();
+    const baseAgg = aggregateUsage(state.usageEvents, {
       skillsById,
       project: state.directory,
       scope: effectiveScope,
       rangeDays: state.usageRange,
-      now: Date.now()
+      now
     });
+    const hasSliceFilter = Boolean(state.usageSlot || state.usageDay);
+    const filterLabel = state.usageSlot ? `${DAY_NAMES[state.usageSlot.day]} ${String(state.usageSlot.hour).padStart(2, "0")}:00` : state.usageDay ? `D\xEDa ${state.usageDay}` : "";
+    const agg = hasSliceFilter ? aggregateUsage(state.usageEvents, {
+      skillsById,
+      project: state.directory,
+      scope: effectiveScope,
+      rangeDays: state.usageRange,
+      now,
+      slot: state.usageSlot,
+      day: state.usageDay
+    }) : baseAgg;
     const toolbar = document.createElement("div");
     toolbar.className = "usage-toolbar";
     const controls = document.createElement("div");
@@ -12213,6 +12284,8 @@ Resumen/descripcion: ${skill.description}`;
     }
     period.addEventListener("change", () => {
       state.usageRange = Number(period.value);
+      state.usageSlot = null;
+      state.usageDay = null;
       saveUiState();
       renderAll();
     });
@@ -12233,6 +12306,8 @@ Resumen/descripcion: ${skill.description}`;
     scope.append(optProject, optAll);
     scope.addEventListener("change", () => {
       state.usageScope = scope.value;
+      state.usageSlot = null;
+      state.usageDay = null;
       saveUiState();
       renderAll();
     });
@@ -12271,9 +12346,40 @@ Resumen/descripcion: ${skill.description}`;
       }
       renderAll();
     });
-    actions.append(importBtn, clearBtn);
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "btn small";
+    copyBtn.dataset.focusKey = "usage-copy";
+    copyBtn.textContent = "Copiar informe";
+    copyBtn.title = "Copia un resumen en texto del uso del periodo y filtro actuales";
+    copyBtn.disabled = state.usageLoading || state.importing;
+    copyBtn.addEventListener(
+      "click",
+      () => void copyUsageReport(agg, effectiveScope === "project" ? "Proyecto actual" : "Todos los proyectos", filterLabel)
+    );
+    actions.append(copyBtn, importBtn, clearBtn);
     toolbar.append(controls, actions);
     els.usageContent.appendChild(toolbar);
+    if (hasSliceFilter) {
+      const filterBar = document.createElement("div");
+      filterBar.className = "usage-filter-bar";
+      const pill = document.createElement("span");
+      pill.className = "usage-filter-pill";
+      pill.textContent = `Filtro activo: ${filterLabel}`;
+      const clearFilter = document.createElement("button");
+      clearFilter.type = "button";
+      clearFilter.className = "btn small";
+      clearFilter.dataset.focusKey = "usage-clear-filter";
+      clearFilter.textContent = "Quitar filtro";
+      clearFilter.addEventListener("click", () => {
+        state.usageSlot = null;
+        state.usageDay = null;
+        pendingFocusKey = "usage-period";
+        renderAll();
+      });
+      filterBar.append(pill, clearFilter);
+      els.usageContent.appendChild(filterBar);
+    }
     if (state.usageErrors.length) {
       const warn2 = document.createElement("div");
       warn2.className = "banner error";
@@ -12297,7 +12403,7 @@ Resumen/descripcion: ${skill.description}`;
       return;
     }
     const activeSkills = activeEntries();
-    const unusedActive = activeSkills.filter((skill) => !agg.bySkill.has(skill.id));
+    const unusedActive = activeSkills.filter((skill) => !baseAgg.bySkill.has(skill.id));
     const unusedTokens = activeTokensFor(unusedActive);
     const top = agg.topSkills[0];
     const cards = document.createElement("div");
@@ -12327,25 +12433,44 @@ Resumen/descripcion: ${skill.description}`;
       const empty = document.createElement("div");
       empty.className = "empty-state";
       const strong = document.createElement("strong");
-      strong.textContent = "A\xFAn no hay invocaciones en este periodo";
-      empty.appendChild(strong);
-      const steps = [
-        "Invoca una skill desde su detalle para registrarla siempre.",
-        "Instala el plugin (permiso \xABA\xF1adir un plugin a OpenCode\xBB) para registrar cargas autom\xE1ticas.",
-        "Importa el historial anterior si ya usabas skills."
-      ];
-      for (const text of steps) {
-        const p2 = document.createElement("span");
-        p2.textContent = text;
-        empty.appendChild(p2);
+      if (hasSliceFilter) {
+        strong.textContent = `Sin invocaciones en ${filterLabel}`;
+        empty.appendChild(strong);
+        const text = document.createElement("span");
+        text.textContent = "Prueba con otra celda o d\xEDa, o quita el filtro para ver todo el periodo.";
+        empty.appendChild(text);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn small";
+        btn.textContent = "Quitar filtro";
+        btn.addEventListener("click", () => {
+          state.usageSlot = null;
+          state.usageDay = null;
+          pendingFocusKey = "usage-period";
+          renderAll();
+        });
+        empty.appendChild(btn);
+      } else {
+        strong.textContent = "A\xFAn no hay invocaciones en este periodo";
+        empty.appendChild(strong);
+        const steps = [
+          "Invoca una skill desde su detalle para registrarla siempre.",
+          "Instala el plugin (permiso \xABA\xF1adir un plugin a OpenCode\xBB) para registrar cargas autom\xE1ticas.",
+          "Importa el historial anterior si ya usabas skills."
+        ];
+        for (const text of steps) {
+          const p2 = document.createElement("span");
+          p2.textContent = text;
+          empty.appendChild(p2);
+        }
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn small primary";
+        btn.textContent = state.importing ? "Importando\u2026" : "Importar historial";
+        btn.disabled = state.importing;
+        btn.addEventListener("click", () => void importHistory());
+        empty.appendChild(btn);
       }
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "btn small primary";
-      btn.textContent = state.importing ? "Importando\u2026" : "Importar historial";
-      btn.disabled = state.importing;
-      btn.addEventListener("click", () => void importHistory());
-      empty.appendChild(btn);
       box.appendChild(empty);
       els.usageContent.appendChild(box);
     } else {
@@ -12445,11 +12570,20 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
       const rankTitle = document.createElement("h3");
       rankTitle.textContent = "Ranking de uso";
       rankBox.appendChild(rankTitle);
+      const rankHint = document.createElement("div");
+      rankHint.className = "hint";
+      rankHint.style.marginBottom = "4px";
+      rankHint.textContent = "Toca una skill para abrir su detalle.";
+      rankBox.appendChild(rankHint);
       const maxCount = Math.max(1, ...agg.ranking.map((r) => r.total));
       const rankLimit = compact ? 8 : 15;
       for (const [index, item] of agg.ranking.slice(0, rankLimit).entries()) {
-        const row = document.createElement("div");
+        const row = document.createElement("button");
+        row.type = "button";
         row.className = "rank-row";
+        row.dataset.focusKey = `rank:${item.id}`;
+        row.title = `Abrir detalle de ${item.id}`;
+        row.addEventListener("click", () => openSkillFromUsage(item.id));
         const pos = document.createElement("span");
         pos.className = "rank-pos";
         pos.textContent = `#${index + 1}`;
@@ -12485,37 +12619,57 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
       const heatTitle = document.createElement("h3");
       heatTitle.textContent = "\xBFEn qu\xE9 momentos? (hora local)";
       heatBox.appendChild(heatTitle);
-      const dayLabels = ["Lun", "Mar", "Mi\xE9", "Jue", "Vie", "S\xE1b", "Dom"];
       let maxHeat = 0;
       let peakHeat = { day: 0, hour: 0, value: 0 };
       for (let d = 0; d < 7; d++) {
         for (let h = 0; h < 24; h++) {
-          const v2 = agg.heatmap[d][h];
+          const v2 = baseAgg.heatmap[d][h];
           if (v2 > maxHeat) maxHeat = v2;
           if (v2 > peakHeat.value) peakHeat = { day: d, hour: h, value: v2 };
         }
       }
-      const heatSummary = peakHeat.value ? `Mayor actividad: ${dayLabels[peakHeat.day]} ${String(peakHeat.hour).padStart(2, "0")}:00 \xB7 ${peakHeat.value} uso${peakHeat.value === 1 ? "" : "s"}` : "Sin actividad en el periodo";
+      const heatSummary = peakHeat.value ? `Mayor actividad: ${DAY_NAMES[peakHeat.day]} ${String(peakHeat.hour).padStart(2, "0")}:00 \xB7 ${peakHeat.value} uso${peakHeat.value === 1 ? "" : "s"}` : "Sin actividad en el periodo";
+      const heatHint = document.createElement("div");
+      heatHint.className = "hint";
+      heatHint.style.marginBottom = "4px";
+      heatHint.textContent = "Toca una celda para filtrar el uso por d\xEDa y hora.";
+      heatBox.appendChild(heatHint);
       const heatWrap = document.createElement("div");
       heatWrap.className = "heatmap-wrap";
       const heat = document.createElement("div");
       heat.className = "heatmap";
-      heat.setAttribute("role", "img");
+      heat.setAttribute("role", "group");
       heat.setAttribute("aria-label", `Mapa de calor de uso por d\xEDa y hora. ${heatSummary}`);
       for (let d = 0; d < 7; d++) {
         const label = document.createElement("span");
         label.className = "heat-label";
-        label.textContent = dayLabels[d];
+        label.textContent = DAY_NAMES[d];
         heat.appendChild(label);
         for (let h = 0; h < 24; h++) {
-          const value = agg.heatmap[d][h];
-          const cell = document.createElement("span");
-          cell.className = `heat-cell${value ? " has" : ""}`;
+          const value = baseAgg.heatmap[d][h];
+          const cell = document.createElement("button");
+          cell.type = "button";
+          const selected = state.usageSlot && state.usageSlot.day === d && state.usageSlot.hour === h;
+          cell.className = `heat-cell${value ? " has" : ""}${selected ? " selected" : ""}`;
           if (value) {
             const pct = Math.max(22, Math.round(value / Math.max(1, maxHeat) * 100));
             cell.style.background = `color-mix(in srgb, var(--accent) ${pct}%, transparent)`;
           }
-          cell.title = `${dayLabels[d]} ${String(h).padStart(2, "0")}:00 \xB7 ${value} uso${value === 1 ? "" : "s"}`;
+          const slotLabel = `${DAY_NAMES[d]} ${String(h).padStart(2, "0")}:00`;
+          cell.dataset.focusKey = `heat:${d}:${h}`;
+          cell.title = `${slotLabel} \xB7 ${value} uso${value === 1 ? "" : "s"}`;
+          cell.setAttribute("aria-label", `${slotLabel}: ${value} uso${value === 1 ? "" : "s"}. Toca para filtrar.`);
+          cell.setAttribute("aria-pressed", String(Boolean(selected)));
+          if (value) {
+            cell.addEventListener("click", () => {
+              const same = state.usageSlot && state.usageSlot.day === d && state.usageSlot.hour === h;
+              state.usageSlot = same ? null : { day: d, hour: h };
+              state.usageDay = null;
+              renderAll();
+            });
+          } else {
+            cell.disabled = true;
+          }
           heat.appendChild(cell);
         }
       }
@@ -12550,36 +12704,52 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
       const trendBox = document.createElement("div");
       trendBox.className = "usage-box";
       const trendTitle = document.createElement("h3");
-      trendTitle.textContent = agg.rangeDays > agg.trend.length ? `Tendencia \xB7 \xFAltimos ${agg.trend.length} d\xEDas (del periodo de ${agg.rangeDays})` : `Tendencia \xB7 \xFAltimos ${agg.trend.length} d\xEDas`;
+      trendTitle.textContent = baseAgg.rangeDays > baseAgg.trend.length ? `Tendencia \xB7 \xFAltimos ${baseAgg.trend.length} d\xEDas (del periodo de ${baseAgg.rangeDays})` : `Tendencia \xB7 \xFAltimos ${baseAgg.trend.length} d\xEDas`;
       trendBox.appendChild(trendTitle);
+      const trendHint = document.createElement("div");
+      trendHint.className = "hint";
+      trendHint.style.marginBottom = "4px";
+      trendHint.textContent = "Toca un d\xEDa para filtrar el uso por fecha.";
+      trendBox.appendChild(trendHint);
       const trend = document.createElement("div");
       trend.className = "trend";
-      trend.style.setProperty("--days", String(agg.trend.length));
+      trend.style.setProperty("--days", String(baseAgg.trend.length));
+      trend.setAttribute("role", "group");
       let maxTrend = 0;
       let peakTrend = { day: "", count: 0 };
-      for (const point of agg.trend) {
+      for (const point of baseAgg.trend) {
         if (point.count > maxTrend) maxTrend = point.count;
         if (point.count > peakTrend.count) peakTrend = point;
       }
-      const trendTotal = agg.trend.reduce((sum, point) => sum + point.count, 0);
-      trend.setAttribute("role", "img");
-      trend.setAttribute(
-        "aria-label",
-        `Tendencia de uso en ${agg.trend.length} d\xEDas: total ${trendTotal} invocaciones; pico ${peakTrend.day} con ${peakTrend.count}.`
-      );
+      const trendTotal = baseAgg.trend.reduce((sum, point) => sum + point.count, 0);
       const maxTrendSafe = Math.max(1, maxTrend);
-      for (const [index, point] of agg.trend.entries()) {
-        const col = document.createElement("div");
-        col.className = `trend-col${point.count === maxTrend && point.count > 0 ? " is-peak" : ""}`;
+      for (const [index, point] of baseAgg.trend.entries()) {
+        const col = document.createElement("button");
+        col.type = "button";
+        const selected = state.usageDay === point.day;
+        col.className = `trend-col${point.count === maxTrend && point.count > 0 ? " is-peak" : ""}${selected ? " selected" : ""}`;
+        col.dataset.focusKey = `trend:${point.day}`;
+        col.title = `${point.day} \xB7 ${point.count} uso${point.count === 1 ? "" : "s"}`;
+        col.setAttribute("aria-label", `${point.day}: ${point.count} uso${point.count === 1 ? "" : "s"}. Toca para filtrar por d\xEDa.`);
+        col.setAttribute("aria-pressed", String(selected));
+        if (point.count > 0) {
+          col.addEventListener("click", () => {
+            const same = state.usageDay === point.day;
+            state.usageDay = same ? null : point.day;
+            state.usageSlot = null;
+            renderAll();
+          });
+        } else {
+          col.disabled = true;
+        }
         const bar = document.createElement("div");
         bar.className = `trend-bar${point.count ? "" : " zero"}`;
         const pct = point.count ? Math.max(8, Math.round(point.count / maxTrendSafe * 100)) : 0;
         bar.style.height = `${Math.max(2, Math.round(pct / 100 * 78))}px`;
-        col.title = `${point.day} \xB7 ${point.count} uso${point.count === 1 ? "" : "s"}`;
         col.append(bar);
         const day = document.createElement("span");
         day.className = "trend-day";
-        day.textContent = index === 0 || index === agg.trend.length - 1 || index % 5 === 0 ? point.day.slice(8) : "";
+        day.textContent = index === 0 || index === baseAgg.trend.length - 1 || index % 5 === 0 ? point.day.slice(8) : "";
         col.appendChild(day);
         trend.appendChild(col);
       }
@@ -12869,6 +13039,8 @@ Ahorro estimado: ${formatTokens(activeTokensFor(removed))} tok/sesi\xF3n.`,
     if (changed || !state.initialized) {
       state.initialized = true;
       state.detailOpen = false;
+      state.usageSlot = null;
+      state.usageDay = null;
       state.selectedId = state.selectedId || null;
       void init();
     } else {

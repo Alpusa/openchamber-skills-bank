@@ -34,6 +34,7 @@ La extensión escanea `.opencode/skills`, `.claude/skills`, `.agents/skills` y l
 ## Analítica de uso (`Uso`)
 
 - Mide invocaciones por skill, ranking, tokens estimados (`tokens del cuerpo × invocaciones`), tendencia por días, mapa de calor día/hora, skills activas sin uso e inactivas con uso manual.
+- **Gráficas accionables**: tocar una skill del ranking abre su detalle; tocar una celda del heatmap filtra el uso por día y hora; tocar un día de la tendencia filtra por fecha; «Copiar informe» copia el resumen en texto; las sugerencias permiten activar/desactivar skills directamente.
 - Las **invocaciones manuales** (botón Invocar) se registran siempre.
 - Las **cargas automáticas** del modelo se registran con el plugin incluido (`plugin/index.js`, permiso “Añadir un plugin a OpenCode”): observa la herramienta `skill` y escribe `~/.opencode-skills-bank/usage/events-plugin.jsonl`.
 - Privacidad: solo metadatos locales (timestamp, proyecto, sesión, ID de skill, origen). Nunca prompts ni contenido de conversaciones. Retención 90 días y botón **Borrar historial**.

@@ -66,6 +66,28 @@ test("aggregateUsage filters by project, range and computes ranking, trend and h
   assert.equal(all.totalLoads, 3);
   assert.deepEqual(all.ranking.map((r) => r.id).sort(), ["alpha", "beta"]);
   assert.equal(sameProject("C:\\proj\\a\\", "c:/proj/a"), true);
+
+  const slot = aggregateUsage(events, {
+    skillsById,
+    project: "C:/proj/a",
+    scope: "project",
+    rangeDays: 7,
+    now,
+    slot: { day: 2, hour: 10 }, // miércoles 10:00
+  });
+  assert.equal(slot.totalLoads, 1);
+  assert.equal(slot.ranking[0].id, "alpha");
+
+  const day = aggregateUsage(events, {
+    skillsById,
+    project: "C:/proj/a",
+    scope: "project",
+    rangeDays: 7,
+    now,
+    day: "2026-12-15",
+  });
+  assert.equal(day.totalLoads, 1);
+  assert.equal(day.ranking[0].id, "alpha");
 });
 
 test("appendExtensionEvent persists trimmed events to the extension events file", async () => {

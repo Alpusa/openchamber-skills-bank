@@ -105,10 +105,20 @@ function localDayKey(date) {
 }
 
 export function aggregateUsage(events, options = {}) {
-  const { skillsById = {}, project = null, scope = "project", rangeDays = 30, now = Date.now() } = options;
+  const {
+    skillsById = {},
+    project = null,
+    scope = "project",
+    rangeDays = 30,
+    now = Date.now(),
+    slot = null,
+    day = null,
+  } = options;
   const end = new Date(now);
   const start = now - rangeDays * 24 * 60 * 60 * 1000;
   const filterProject = scope === "project" && project;
+  const filterSlot = slot && Number.isInteger(slot.day) && Number.isInteger(slot.hour) ? slot : null;
+  const filterDay = typeof day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null;
 
   const bySkill = new Map();
   const heatmap = Array.from({ length: 7 }, () => Array(24).fill(0));
@@ -130,6 +140,11 @@ export function aggregateUsage(events, options = {}) {
     if (!Number.isFinite(ts) || ts < start || ts > now + 60_000) continue;
     if (filterProject && !sameProject(event.project, project)) continue;
     const date = new Date(ts);
+    const dayIndex = (date.getDay() + 6) % 7; // 0 = lunes
+    const hour = date.getHours();
+    const key = localDayKey(date);
+    if (filterSlot && (dayIndex !== filterSlot.day || hour !== filterSlot.hour)) continue;
+    if (filterDay && key !== filterDay) continue;
     const trigger = event.trigger === "manual" ? "manual" : "auto";
     const skill = skillsById[event.skillId];
     const bodyTokens = Number(skill?.bodyTokens) || 0;
@@ -152,9 +167,7 @@ export function aggregateUsage(events, options = {}) {
     else autoCount += 1;
     if (event.project) projectSet.add(event.project);
 
-    const dayIndex = (date.getDay() + 6) % 7; // 0 = lunes
-    heatmap[dayIndex][date.getHours()] += 1;
-    const key = localDayKey(date);
+    heatmap[dayIndex][hour] += 1;
     if (key in daily) daily[key] += 1;
   }
 

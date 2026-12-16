@@ -275,8 +275,12 @@
       .usage-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: var(--s-3); }
       .usage-box { border: 1px solid var(--sb-line-soft); border-radius: var(--r-md); padding: 10px 11px; background: var(--sb-surface-2); min-width: 0; }
       .usage-box h3 { margin: 0 0 var(--s-2); font-size: var(--fs-sm); }
-      .rank-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 3px 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--sb-line-soft); font-size: var(--fs-xs); }
+      .usage-filter-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); flex-wrap: wrap; }
+      .usage-filter-pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: var(--r-pill); background: var(--sb-accent-soft); color: var(--sb-accent-ink); font-size: var(--fs-xs); font-weight: 600; }
+      .rank-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 3px 8px; align-items: center; width: 100%; padding: 7px 4px; border: 0; border-top: 1px solid var(--sb-line-soft); border-radius: var(--r-sm); background: transparent; color: inherit; font-size: var(--fs-xs); text-align: left; cursor: pointer; }
       .rank-row:first-of-type { border-top: 0; }
+      .rank-row:hover:not(:disabled) { background: var(--sb-surface-2); }
+      .rank-row:focus-visible { outline: 2px solid var(--sb-focus); outline-offset: -2px; }
       .rank-pos { color: var(--sb-muted); font-variant-numeric: tabular-nums; }
       .rank-name { font-family: var(--sb-mono); font-weight: 600; overflow-wrap: anywhere; }
       .rank-meta { color: var(--sb-muted); font-size: var(--fs-2xs); text-align: right; white-space: nowrap; }
@@ -285,12 +289,20 @@
       .heatmap-wrap { overflow-x: auto; }
       .heatmap, .heat-hours { display: grid; grid-template-columns: 34px repeat(24, minmax(12px, 1fr)); gap: 3px; align-items: center; min-width: 420px; }
       .heat-label, .heat-hours { font-size: var(--fs-2xs); color: var(--sb-muted); }
-      .heat-cell { aspect-ratio: 1; border-radius: 3px; background: var(--sb-surface-3); min-width: 12px; }
+      .heat-cell { aspect-ratio: 1; border-radius: 3px; border: 0; padding: 0; background: var(--sb-surface-3); min-width: 12px; cursor: pointer; }
+      .heat-cell:hover:not(:disabled) { outline: 2px solid var(--sb-accent); outline-offset: 1px; }
+      .heat-cell:disabled { opacity: 1; cursor: default; }
+      .heat-cell.selected { outline: 2px solid var(--sb-text); outline-offset: 1px; }
+      .heat-cell:focus-visible { outline: 2px solid var(--sb-focus); outline-offset: 2px; }
       .heat-cell.has { background: var(--sb-accent); }
       .heat-legend { display: inline-flex; align-items: center; gap: 4px; margin-top: var(--s-2); font-size: var(--fs-2xs); color: var(--sb-muted); }
       .heat-legend i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
       .trend { display: grid; grid-template-columns: repeat(var(--days, 30), minmax(0, 1fr)); align-items: end; gap: 3px; height: 140px; padding-top: 18px; background: repeating-linear-gradient(to top, transparent 0 calc(25% - 1px), var(--sb-line-soft) calc(25% - 1px) 25%); }
-      .trend-col { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; height: 100%; min-width: 0; }
+      .trend-col { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; height: 100%; min-width: 0; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: inherit; cursor: pointer; }
+      .trend-col:hover:not(:disabled) { background: var(--sb-surface-2); }
+      .trend-col:disabled { opacity: 1; cursor: default; }
+      .trend-col.selected { background: var(--sb-accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sb-accent) 45%, transparent); }
+      .trend-col:focus-visible { outline: 2px solid var(--sb-focus); outline-offset: 1px; }
       .trend-bar { width: min(100%, 14px); min-height: 2px; border-radius: 3px 3px 0 0; background: var(--sb-accent); opacity: 0.72; }
       .trend-bar.zero { background: var(--sb-surface-3); opacity: 0.6; }
       .trend-col.is-peak .trend-bar { opacity: 1; }
