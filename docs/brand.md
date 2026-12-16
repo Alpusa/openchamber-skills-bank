@@ -4,8 +4,8 @@
 
 **Capas / Stack**: tres barras redondeadas escalonadas que forman una “S” y leen como capas de skills; un punto verde menta representa el estado activo.
 
-- **Fuente de verdad del icono:** [`icon.svg`](../icon.svg) (raíz del repo; la usa el manifiesto de OpenChamber).
-- **En el panel:** el mismo SVG va embebido en `panel/index.html` como marca de cabecera (sin fuentes ni imágenes externas).
+- **Fuente de verdad del icono:** [`icon.svg`](../icon.svg) (raíz del repo; la usa el manifiesto de OpenChamber). Es un **glifo transparente sin fondo ni gradientes** para que se lea bien cuando OpenChamber lo pinta como icono de rail/tarjeta o como máscara monocroma (`currentColor`) en tamaños de 16–24 px.
+- **En el panel:** el SVG embebido en `panel/index.html` puede mostrar la versión con tile degradado y barras blancas como marca de cabecera (sin fuentes ni imágenes externas); el glifo del manifiesto usa la misma geometría de tres barras + punto, sin fondo, para no perder el dibujo en la miniatura.
 - **Autoría:** diseño geométrico original creado para este proyecto el `2026-12-16`.
 - **Licencia del asset:** se distribuye con el repositorio bajo la licencia MIT del proyecto.
 
@@ -13,9 +13,9 @@
 
 | Uso | Color |
 |---|---|
-| Fondo (inicio gradiente) | `#3155F5` |
-| Fondo (fin gradiente) | `#6D5DFB` |
-| Barras | `#FFFFFF` (opacidad 100 %, 88 %, 74 %) |
+| Fondo de la marca de panel (gradiente) | `#3155F5` → `#6D5DFB` |
+| Barras de la marca de panel | `#FFFFFF` (opacidad 100 %, 88 %, 74 %) |
+| Barras del glifo `icon.svg` (sin fondo) | `#4F6DFF`, `#6C7CFF`, `#8B7CFF` |
 | Punto de estado | `#34D399` |
 
 ## Usos
