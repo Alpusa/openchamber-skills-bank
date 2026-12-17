@@ -17,7 +17,7 @@ Back to [README](../README.md).
 
 - [Arquitectura](es/architecture.md)
 - [Formato del banco](es/bank-format.md)
-- [Marca y nota de trademarks](es/brand.md)
+- [Marca y nota legal sobre marcas](es/brand.md)
 - [Guía de publicación](es/publishing.md)
 - Decisiones:
   - [ADR-001: Extensión OpenChamber ligera para el banco personal de skills](es/decisions/ADR-001-extension-openchamber-banco-skills.md)

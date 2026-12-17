@@ -41,6 +41,8 @@ Current release: `0.6.0`.
 
 ## 3. Commit and tag
 
+The commands below use the current release `v0.6.0` as an example; replace `v0.6.0` with the new version.
+
 ```bash
 git add -A
 git commit -m "release: v0.6.0"
@@ -53,10 +55,11 @@ Do not tag or push until all checks above pass and the diff has been reviewed.
 
 ## 4. GitHub release
 
-1. Make the repository public if it will be installed by URL.
-2. Create a GitHub Release for tag `v0.6.0`.
+1. The repository is already public; URL installation requires public visibility.
+2. Create a GitHub Release for the tag (current release: `v0.6.0`).
 3. Summarize highlights (bilingual if possible) and link `README.md` / `README.es.md` and `CHANGELOG.md` / `CHANGELOG.es.md`.
 4. Attach no required build artifacts: OpenChamber reads the repository directly.
+5. Optional directory listing: email `feedback@openchamber.dev` with subject `OpenChamber extension for the directory` and the fields `Extension name`, `Repository URL`, `Category` (for this extension: `Agent setup`) and `What it does`.
 
 ## 5. Installation in OpenChamber
 

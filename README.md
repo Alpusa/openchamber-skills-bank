@@ -2,7 +2,7 @@
 
 **English** · [Español](README.es.md)
 
-OpenChamber extension to manage a personal skills bank per project using native OpenCode V2 configuration (`allow`/`deny` rules per skill ID, no custom skills server and no copied junctions).
+OpenChamber extension to manage a personal skills bank per project using native OpenCode V2 configuration (`allow`/`deny` rules per skill ID, with no custom skills server, port, materialized copies or junctions).
 
 - Repository: <https://github.com/Alpusa/openchamber-skills-bank>
 - Install in OpenChamber: [Install Skills Bank](openchamber://extensions/install?url=https%3A%2F%2Fgithub.com%2FAlpusa%2Fopenchamber-skills-bank) · or paste the repository URL in **Settings → Extensions → Add**
@@ -71,7 +71,7 @@ npm run backfill -- --lang en      # English CLI output/help
 Requirements: OpenChamber `>=2.10.0` (tested on `2.10.2`) with OpenCode V2.
 
 1. In OpenChamber open **Settings → Extensions → Add**.
-2. Paste the repository URL (once public) or the absolute path of this folder:
+2. Paste the repository URL or the absolute path of a local checkout:
    - `https://github.com/Alpusa/openchamber-skills-bank`
    - `C:\Users\<user>\Documents\openchamber-skills-bank`
 3. Approve the requested permissions:
@@ -130,19 +130,23 @@ npm run validate
 - The extension replaces `skill` permission rules for the IDs it manages; unrelated IDs are preserved.
 - Skills that reference relative files need `external_directory` permission for the bank folder.
 - Filesystem patterns are static in the manifest; other bank paths require editing the manifest or adding a local service.
+- Only bank skills and project-scoped external skills are managed; global skills outside the bank are not listed in **Project** and keep their own OpenCode rules.
 - UI, CLI and documentation are available in Spanish and English; local service error messages and legal notes written to `catalog.json` remain in Spanish.
 - A corrupt `catalog.json` is never overwritten: import is aborted and the bank copy is rolled back.
 
 ## Publishing
 
-The extension is distributed from this Git repository (OpenChamber copies the package and runs it without building; `panel/main.js` and `service/bundle.mjs` are already built).
+The extension is distributed from this Git repository: OpenChamber copies the package and runs it without building, so `panel/main.js` and `service/bundle.mjs` must stay committed.
 
-Before making the repository public or publishing a release, follow the full [Publishing guide](docs/en/publishing.md):
-1. `npm ci && npm test && npm run build`
+Current release: [`v0.6.0`](https://github.com/Alpusa/openchamber-skills-bank/releases/tag/v0.6.0). To publish a new release, follow the full [Publishing guide](docs/en/publishing.md):
+
+1. `npm ci && npm test && npm run build && npm run validate`
 2. Confirm `panel/main.js` and `service/bundle.mjs` are up to date and committed.
-3. Review `package.json` (version, `engines.openchamber`, permissions).
-4. Create tag `v0.6.0` and a GitHub release.
-5. Install from **Settings → Extensions** using `https://github.com/Alpusa/openchamber-skills-bank`.
+3. Update the version in `package.json`, `package-lock.json`, `CHANGELOG.md` and `CHANGELOG.es.md`.
+4. Review `package.json` (version, `engines.openchamber`, permissions).
+5. Commit, create tag `vX.Y.Z`, push `main` and the tag, and create the GitHub release.
+6. Verify installation from **Settings → Extensions → Add** using `https://github.com/Alpusa/openchamber-skills-bank`.
+7. Optional: request a listing in the OpenChamber directory by emailing `feedback@openchamber.dev` with the extension name, repository URL, category and a short description.
 
 ## License
 
