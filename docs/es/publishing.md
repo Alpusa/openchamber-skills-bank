@@ -37,18 +37,18 @@ git diff --exit-code -- panel/main.js service/bundle.mjs
 2. Actualiza `CHANGELOG.md` y `CHANGELOG.es.md` bajo el mismo encabezado de versión.
 3. Revisa la documentación de usuario en ambos idiomas: `README.md`, `README.es.md`, `docs/en/**`, `docs/es/**`.
 
-Release actual: `0.6.0`.
+Release actual: `0.6.1`.
 
 ## 3. Commit y tag
 
-Los comandos siguientes usan la release actual `v0.6.0` como ejemplo; sustituye `v0.6.0` por la nueva versión.
+Los comandos siguientes usan la release actual `v0.6.1` como ejemplo; sustituye `v0.6.1` por la nueva versión.
 
 ```bash
 git add -A
-git commit -m "release: v0.6.0"
-git tag -a v0.6.0 -m "Skills Bank v0.6.0"
+git commit -m "release: v0.6.1"
+git tag -a v0.6.1 -m "Skills Bank v0.6.1"
 git push origin main
-git push origin v0.6.0
+git push origin v0.6.1
 ```
 
 No crees el tag ni hagas push hasta que pasen todos los checks y se haya revisado el diff.
@@ -56,7 +56,7 @@ No crees el tag ni hagas push hasta que pasen todos los checks y se haya revisad
 ## 4. Release en GitHub
 
 1. El repositorio ya es público; la instalación por URL requiere visibilidad pública.
-2. Crea una GitHub Release para el tag (release actual: `v0.6.0`).
+2. Crea una GitHub Release para el tag (release actual: `v0.6.1`).
 3. Resume las novedades (bilingüe si es posible) y enlaza `README.md` / `README.es.md` y `CHANGELOG.md` / `CHANGELOG.es.md`.
 4. No hace falta adjuntar artefactos de build: OpenChamber lee el repositorio directamente.
 5. Listado en el directorio (opcional): escribe a `feedback@openchamber.dev` con asunto `OpenChamber extension for the directory` y los campos `Extension name`, `Repository URL`, `Category` (para esta extensión: `Agent setup`) y `What it does`.

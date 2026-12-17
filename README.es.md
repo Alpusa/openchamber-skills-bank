@@ -6,7 +6,7 @@ Extensión de OpenChamber para gestionar un banco personal de skills por proyect
 
 - Repositorio: <https://github.com/Alpusa/openchamber-skills-bank>
 - Instalar en OpenChamber: [Instalar Skills Bank](openchamber://extensions/install?url=https%3A%2F%2Fgithub.com%2FAlpusa%2Fopenchamber-skills-bank) · o pega la URL del repositorio en **Settings → Extensions → Add**
-- Versión: `0.6.0` · Licencia MIT
+- Versión: `0.6.1` · Licencia MIT
 - Probado con OpenChamber `2.10.2` y OpenCode `2.4.6`
 
 ## Qué hace
@@ -138,7 +138,7 @@ npm run validate
 
 La extensión se distribuye desde este repositorio Git: OpenChamber copia el paquete y lo ejecuta sin compilar, así que `panel/main.js` y `service/bundle.mjs` deben permanecer versionados.
 
-Release actual: [`v0.6.0`](https://github.com/Alpusa/openchamber-skills-bank/releases/tag/v0.6.0). Para publicar una nueva release, sigue la [Guía de publicación](docs/es/publishing.md):
+Release actual: [`v0.6.1`](https://github.com/Alpusa/openchamber-skills-bank/releases/tag/v0.6.1). Para publicar una nueva release, sigue la [Guía de publicación](docs/es/publishing.md):
 
 1. `npm ci && npm test && npm run build && npm run validate`
 2. Confirma que `panel/main.js` y `service/bundle.mjs` están actualizados y commiteados.

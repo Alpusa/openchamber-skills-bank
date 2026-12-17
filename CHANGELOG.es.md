@@ -4,6 +4,14 @@
 
 Todos los cambios relevantes del proyecto se documentan aquí. El formato sigue [Keep a Changelog](https://keepachangelog.com/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.6.1] - 2026-12-17
+
+### Cambiado
+- Limpieza de documentación para la release pública oficial: eliminadas frases obsoletas como «cuando sea público», actualizados los pasos de instalación y publicación, añadido `npm run validate`, pasos de versión/changelog y la solicitud opcional de inclusión en el directorio de OpenChamber (`feedback@openchamber.dev`).
+- Aclarado en ambos READMEs que solo se gestionan skills del banco y externas del ámbito del proyecto; las skills globales fuera del banco no aparecen en **Proyecto** y conservan sus propias reglas de OpenCode.
+- Guías de publicación (EN/ES) actualizadas para reflejar que el repositorio ya es público y usar `v0.6.1` como release actual de ejemplo.
+- Sin cambios de runtime ni de API respecto a `0.6.0`.
+
 ## [0.6.0] - 2026-12-16
 
 ### Añadido

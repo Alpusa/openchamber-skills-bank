@@ -6,7 +6,7 @@ OpenChamber extension to manage a personal skills bank per project using native 
 
 - Repository: <https://github.com/Alpusa/openchamber-skills-bank>
 - Install in OpenChamber: [Install Skills Bank](openchamber://extensions/install?url=https%3A%2F%2Fgithub.com%2FAlpusa%2Fopenchamber-skills-bank) · or paste the repository URL in **Settings → Extensions → Add**
-- Version: `0.6.0` · MIT License
+- Version: `0.6.1` · MIT License
 - Tested with OpenChamber `2.10.2` and OpenCode `2.4.6`
 
 ## Features
@@ -138,7 +138,7 @@ npm run validate
 
 The extension is distributed from this Git repository: OpenChamber copies the package and runs it without building, so `panel/main.js` and `service/bundle.mjs` must stay committed.
 
-Current release: [`v0.6.0`](https://github.com/Alpusa/openchamber-skills-bank/releases/tag/v0.6.0). To publish a new release, follow the full [Publishing guide](docs/en/publishing.md):
+Current release: [`v0.6.1`](https://github.com/Alpusa/openchamber-skills-bank/releases/tag/v0.6.1). To publish a new release, follow the full [Publishing guide](docs/en/publishing.md):
 
 1. `npm ci && npm test && npm run build && npm run validate`
 2. Confirm `panel/main.js` and `service/bundle.mjs` are up to date and committed.

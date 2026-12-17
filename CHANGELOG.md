@@ -4,6 +4,14 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.6.1] - 2026-12-17
+
+### Changed
+- Documentation cleanup for the official public release: removed outdated "once public" wording, updated installation and release steps, added `npm run validate`, version/changelog bump steps and the optional OpenChamber directory listing request (`feedback@openchamber.dev`).
+- Clarified in both READMEs that only bank skills and project-scoped external skills are managed; global skills outside the bank are not shown in **Project** and keep their own OpenCode rules.
+- Updated publishing guides (EN/ES) to reflect that the repository is already public and use `v0.6.1` as the current release example.
+- No runtime or API changes from `0.6.0`.
+
 ## [0.6.0] - 2026-12-16
 
 ### Added
