@@ -45,6 +45,21 @@ async function startServer(allowedBankRoots) {
   return { server, baseUrl, token, post };
 }
 
+test("local service without a configured token rejects every request", async () => {
+  const server = createServiceServer({ token: "" });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+    const withoutAuth = await fetch(`${baseUrl}/health`);
+    assert.equal(withoutAuth.status, 401);
+    const withAnyToken = await fetch(`${baseUrl}/health`, { headers: { authorization: "Bearer anything" } });
+    assert.equal(withAnyToken.status, 401);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test("local service requires auth and validates directories, bank paths and backfill outputs", async () => {
   const f = fixture();
   const { server, baseUrl, token, post } = await startServer([f.bank]);

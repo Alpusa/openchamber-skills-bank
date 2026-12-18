@@ -317,8 +317,8 @@ async function saveBankPath() {
       els.bankPath.focus();
       return;
     }
-    const info = await host.stat(`${next}/skills`);
-    if (info.kind !== "directory") throw new Error(t("bank.missingSkills", { path: next }));
+    const info = await host.stat(`${next}/skills`).catch(() => null);
+    if (!info || info.kind !== "directory") throw new Error(t("bank.missingSkills", { path: next }));
     await host.storage.set("bankPath", next);
     state.bankPath = next;
     showToast(app, t("bank.saved"), "success");

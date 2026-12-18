@@ -21,7 +21,7 @@ main.js  (composition root + controllers)
 ### 1. Dominio (`src/domain/`)
 Lógica pura y determinista, sin E/S ni APIs del host:
 
-- `config.js`: normalización de rutas del banco, parseo JSONC lógico, reglas de permisos por ID (`allow`/`deny`), coincidencia con wildcards y construcción/edición del objeto de configuración.
+- `config.js`: normalización de rutas del banco, parseo JSONC lógico, `policies` nativas de OpenCode (`action: "skill.use"`, `allow`/`deny` por ID), migración de reglas antiguas de skills en `permissions`/`experimental.policies`, coincidencia con wildcards (`*`/`?`) y construcción/edición del objeto de configuración.
 - `skills.js`: tokens, frontmatter YAML, creación de modelos de skill y selectores derivados (filtros, categorías, cobertura de paquetes, activas, presupuesto, uso por skill).
 - `usage.js`: parseo/deduplicación/retención de eventos y agregación temporal (ranking, heatmap, tendencia, filtros por proyecto, día y hora).
 
@@ -32,7 +32,7 @@ Casos de uso que orquestan dominio y puertos del host:
 
 - `bank-service.js`: cargar el banco (`skills/`, `catalog.json`, `packages.json`) y leer el contenido de una skill.
 - `discovery-service.js`: escanear fuentes de skills del proyecto y clasificarlas entre banco, externas y no legibles.
-- `project-service.js`: leer/escribir la configuración nativa del proyecto, persistir reglas por ID y almacenar consentimiento por proyecto.
+- `project-service.js`: leer/escribir la configuración nativa del proyecto, persistir policies `skill.use` por ID y almacenar consentimiento por proyecto.
 - `usage-service.js`: leer/escribir/limpiar eventos locales y solicitar el backfill al servicio de la extensión.
 - `import-service.js`: inspeccionar/importar skills externas al banco mediante el servicio local y registrar procedencia/licencia en `catalog.json`. El formato del banco está documentado en [`bank-format.md`](./bank-format.md).
 
@@ -68,7 +68,7 @@ Los módulos de UI no importan `main.js`; reciben `app` (`host`, `state`, `els`,
 ## Flujos principales
 
 ### Activar/desactivar skills
-`ui` → `app.actions.toggleSkill` → `persistActive` → `application/project-service.persistProjectConfig` → `domain/config.buildNextConfig` → `host.writeFile`.
+`ui` → `app.actions.toggleSkill` → `persistActive` → `application/project-service.persistProjectConfig` → `domain/config.buildNextConfig` (escribe `policies` canónicas con `action: "skill.use"` y migra reglas antiguas) → `host.writeFile`.
 
 ### Cruce de skills del proyecto
 `loadAll` → `application/discovery-service.discoverProjectSkills` → `domain/skills` (frontmatter/tokens) → estado `discovered` → `ui/render-project`.
@@ -88,28 +88,28 @@ Los módulos de UI no importan `main.js`; reciben `app` (`host`, `state`, `els`,
 
 ## Servicio local empaquetado
 
-`service/main.js` (código fuente) se empaqueta con esbuild en `service/bundle.mjs` (`npm run build:service`), que es el `entry` declarado en el manifiesto. El bundle incluye `jsonc-parser` y los módulos locales, de modo que el runtime de OpenChamber no depende de `node_modules`. El handler HTTP se exporta como `createServiceServer({ token, allowedBankRoots })`; cuando se ejecuta como entrypoint arranca en `127.0.0.1` con el token de entorno.
+`service/main.js` (código fuente) se empaqueta con esbuild en `service/bundle.mjs` (`npm run build:service`), que es el `entry` declarado en el manifiesto. El bundle incluye `jsonc-parser` y los módulos locales, de modo que el runtime de OpenChamber no depende de `node_modules`. El handler HTTP se exporta como `createServiceServer({ token, allowedBankRoots })`; cuando se ejecuta como entrypoint arranca en `127.0.0.1` con el token de entorno y es fail-closed (rechaza todas las peticiones si no hay token configurado).
 
-Validaciones del servicio: `bankPath` debe resolver a una raíz de banco permitida y existir; los directorios de proyecto deben ser absolutos y existir; `sourcePath` se valida al resolver la skill; el destino siempre es `<banco>/skills/<id>` (ID validado); `/finalize-skill-move` exige `id` y checksum de 64 hex que coincida con la copia del banco y con el origen; `/rollback-skill-import` valida el backup dentro de `.backups` antes de modificar el banco; `/backfill` solo acepta la base y salida por defecto. Las pruebas HTTP inyectan raíces permitidas temporales.
+Validaciones del servicio: `bankPath` debe resolver a una raíz de banco permitida y existir; los directorios de proyecto deben ser absolutos y existir; `sourcePath` se valida al resolver la skill (`SKILL.md` resuelve a la carpeta completa de la skill, mientras que otros `.md` son skills planas); el destino siempre es `<banco>/skills/<id>` (ID validado); `/finalize-skill-move` exige `id` y checksum de 64 hex que coincida con la copia del banco y con el origen; `/rollback-skill-import` valida el backup dentro de `.backups` antes de modificar el banco; `/backfill` solo acepta la base y salida por defecto. Las pruebas HTTP inyectan raíces permitidas temporales.
 
 ## Pruebas
 
-- `test/config.test.mjs`: normalización de rutas y reglas por ID, migración, preservación de JSONC y wildcards.
-- `test/config-wildcards.test.mjs`: `skillEffect` con reglas `*` y patrones por prefijo.
-- `test/bank.test.mjs`: frontmatter, tokens y carga de banco con host simulado.
+- `test/config.test.mjs`: normalización de rutas, policies canónicas `skill.use`, migración legada, preservación de JSONC y wildcards.
+- `test/config-wildcards.test.mjs`: `skillEffect` con formato canónico, experimental y legado (patrones `*` y `?`).
+- `test/bank.test.mjs`: frontmatter, tokens, carga de banco con host simulado y estado vacío si falta `skills/`.
 - `test/discover.test.mjs`: detección y clasificación de skills externas y fuentes no legibles.
 - `test/usage.test.mjs`: parseo/deduplicación, agregados, filtros por proyecto/día/hora y persistencia de eventos.
-- `test/import-service.test.mjs`: inspección, copia, move en dos fases, rollback, JSONC, catálogo corrupto y fallo de rename.
-- `test/service-http.test.mjs`: auth, validación de rutas, inspección/importación, finalize y rollback vía HTTP.
+- `test/import-service.test.mjs`: inspección, copia, move en dos fases, rutas a `SKILL.md` de carpeta, rollback, JSONC, preservación/corrupción de catálogo y fallo de rename.
+- `test/service-http.test.mjs`: auth, fail-closed sin token, validación de rutas, inspección/importación, finalize y rollback vía HTTP.
 - `test/i18n.test.mjs`: paridad de claves es/en, interpolación, plurales y resolución de idioma.
 
-Las suites usan dobles del puerto `host` o un servidor HTTP temporal; no requieren OpenChamber en ejecución.
+Las suites usan dobles del puerto `host` o un servidor HTTP temporal; no requieren OpenChamber en ejecución. Suite actual: 34 pruebas.
 
 ## Antes / después de la refactorización
 
 | Métrica | Antes | Después |
 |---|---|---|
-| `src/main.js` | 96 KB / 2.354 líneas con E/S, dominio, estado y 60+ funciones de render | ~27 KB como composition root y controladores |
+| `src/main.js` | 96 KB / 2.354 líneas con E/S, dominio, estado y 60+ funciones de render | ~36 KB como composition root y controladores |
 | Capas | `src/*.js` planos y mezcla de UI/host/lógica | `domain/`, `application/`, `ui/`, `infrastructure/` |
 | Dependencia del SDK | `main.js`, `usage.js`, etc. | Solo `infrastructure/openchamber-host.js` (panel) y entrypoints plugin/service |
 | Selectores y reglas | Dentro de `main.js` | Módulos puros reutilizables y testeables |

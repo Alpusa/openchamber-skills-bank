@@ -21,10 +21,9 @@ La primera UI de la extensión escondía paquetes y filtros en el panel compacto
 - `ctx.surface === "panel"` o ancho estrecho → **compacto**: resumen de una línea, pestañas `Skills / Paquetes / Proyecto / Uso`, controles visibles y detalle a pantalla completa.
 - Página amplia → **expandido B+**: 3 columnas (paquetes, lista, detalle) + vistas `Proyecto` y `Uso`.
 
-### 3. Reglas de permisos explícitas por ID
-- En vez de `deny *` + allows, se escriben reglas explícitas por skill gestionada (banco + externas autorizadas): `allow` activas, `deny` inactivas.
-- Se elimina la regla comodín previa de la extensión y se preservan permisos ajenos (`external_directory`, etc.) y reglas `skill` de IDs no gestionados.
-- Migración automática al siguiente guardado sobre configuraciones anteriores.
+### 3. Policies explícitas por ID
+- En vez de `deny *` + allows, se escriben entradas `policies` con `action: "skill.use"` por skill gestionada (banco + externas autorizadas): `allow` activas, `deny` inactivas.
+- Se elimina la regla comodín previa de la extensión y se preservan policies/permisos ajenos y reglas de skills no gestionadas; las reglas antiguas en `permissions` / `experimental.policies` se migran automáticamente al guardar.
 
 ### 4. Cruce de skills existentes con consentimiento
 - `src/application/discovery-service.js` escanea `.claude/skills`, `.agents/skills`, `.opencode/skills` y rutas locales del array `skills` (con apoyo del servicio local para junctions/symlinks).
@@ -44,12 +43,12 @@ La primera UI de la extensión escondía paquetes y filtros en el panel compacto
 
 - Permisos por ID: con `allow alpha`, `deny beta` y una skill local `local-gamma`, el modelo vio `alpha` y `local-gamma`, no `beta`; `--standalone` confirmó que no se ocultan skills ajenas.
 - Plugin: `execute.before` recibe `tool: "skill"`, `input: { id }`, `sessionID`, `id` (callId), y `ctx.location.project.canonical`; el evento JSONL se escribió correctamente.
-- Validación inicial: 12/12 pruebas OK; build esbuild OK; manifiesto/patrones validados con `@openchamber/sdk`. Estado actual v0.6.0: 29/29 pruebas, servicio local empaquetado e interfaz/documentación bilingües.
+- Validación inicial: 12/12 pruebas OK; build esbuild OK; manifiesto/patrones validados con `@openchamber/sdk`. Estado actual v0.7.0: 34/34 pruebas, policies canónicas `skill.use`, servicio local empaquetado e interfaz/documentación bilingües.
 
 ## Consecuencias
 
 - La extensión requiere permisos adicionales al actualizar: patrón `~/.opencode-skills-bank/**` y **Añadir un plugin a OpenCode**.
 - El plugin corre dentro de OpenCode y solo escribe el archivo de uso; si falla, OpenCode sigue funcionando.
 - Los tokens por skill son estimados (cuerpo × invocaciones), no una atribución exacta del proveedor.
-- Nota de seguridad/compatibilidad del servicio local: escucha solo en loopback con token del host y valida raíces/rutas permitidas del banco (v0.6.0).
+- Nota de seguridad/compatibilidad del servicio local: escucha solo en loopback, es fail-closed con el token del host y valida raíces/rutas permitidas del banco (v0.7.0).
 - Mejora futura: captura en tiempo real con el panel cerrado o sincronización entre máquinas si se necesita.

@@ -13,7 +13,7 @@ OpenChamber installs the extension from a Git repository or a local folder. It c
 - `plugin/index.js` (OpenCode plugin used for automatic usage tracking).
 - `icon.svg` (transparent manifest glyph).
 
-Requirements in `package.json`: manifest `id: skills-bank`, `apiVersion: 1`, `engines.openchamber: >=2.10.0` (tested on `2.10.2`), capabilities `files`, filesystem patterns for the allowed bank paths and usage store, local service entry and OpenCode plugin entry.
+Requirements in `package.json`: manifest `id: skills-bank`, `apiVersion: 1`, `engines.openchamber: >=2.10.0` (tested on `2.10.2`), capabilities `files`, filesystem patterns for the allowed bank paths and usage store, local service entry and OpenCode plugin entry. OpenCode `>=2.2.3` is required for `skill.use` policies (tested on `2.6.4`).
 
 ## 1. Pre-release validation
 
@@ -23,11 +23,13 @@ npm test
 npm run build
 npm run validate
 git diff --exit-code -- panel/main.js service/bundle.mjs
+# Official OpenChamber check (run in CI with Bun):
+bunx openchamber-guest-check .
 ```
 
-- `npm test`: 29 tests covering domain rules, config/JSONC migration, discovery, usage aggregation, import/move/rollback, HTTP service security and i18n parity.
+- `npm test`: 34 tests covering domain rules, canonical/migrated policies, JSONC, discovery, usage aggregation, import/move/rollback, HTTP service security and i18n parity.
 - `npm run build`: regenerates both committed bundles; CI fails if they differ after build.
-- `npm run validate`: parses `package.json` with `@openchamber/sdk/schemas` (`parseManifestJson`) and runs the same checks as `openchamber-guest-check`: declared icon, panel, service and plugin entries exist, panel loads a built `.js`, and the service bundle does not import `@openchamber/sdk` and reads `OPENCHAMBER_SERVICE_PORT`.
+- `npm run validate`: parses `package.json` with `@openchamber/sdk/schemas` (`parseManifestJson`) and runs local packaging checks equivalent to `openchamber-guest-check` (declared icon, panel, service and plugin entries exist, panel loads a built `.js`, service bundle does not import `@openchamber/sdk` and reads `OPENCHAMBER_SERVICE_PORT`). CI also runs the official `bunx openchamber-guest-check .`.
 - License: project is MIT (`LICENSE`); bundled third-party components are listed in `THIRD_PARTY_NOTICES.md`.
 - Confirm `git status` is clean except intended release changes.
 
@@ -37,26 +39,26 @@ git diff --exit-code -- panel/main.js service/bundle.mjs
 2. Update `CHANGELOG.md` and `CHANGELOG.es.md` under the same version heading.
 3. Review user-facing docs in both languages: `README.md`, `README.es.md`, `docs/en/**`, `docs/es/**`.
 
-Current release: `0.6.1`.
+Current release: `0.7.0`.
 
 ## 3. Commit and tag
 
-The commands below use the current release `v0.6.1` as an example; replace `v0.6.1` with the new version.
+The commands below use the current release `v0.7.0` as an example; replace `v0.7.0` with the new version.
 
 ```bash
 git add -A
-git commit -m "release: v0.6.1"
-git tag -a v0.6.1 -m "Skills Bank v0.6.1"
+git commit -m "release: v0.7.0"
+git tag -a v0.7.0 -m "Skills Bank v0.7.0"
 git push origin main
-git push origin v0.6.1
+git push origin v0.7.0
 ```
 
 Do not tag or push until all checks above pass and the diff has been reviewed.
 
 ## 4. GitHub release
 
-1. The repository is already public; URL installation requires public visibility.
-2. Create a GitHub Release for the tag (current release: `v0.6.1`).
+1. The repository is public. Public visibility is required for directory listing and anonymous URL installs; private repositories can still be installed over SSH or with the user's Git account.
+2. Create a GitHub Release for the tag (current release: `v0.7.0`).
 3. Summarize highlights (bilingual if possible) and link `README.md` / `README.es.md` and `CHANGELOG.md` / `CHANGELOG.es.md`.
 4. Attach no required build artifacts: OpenChamber reads the repository directly.
 5. Optional directory listing: email `feedback@openchamber.dev` with subject `OpenChamber extension for the directory` and the fields `Extension name`, `Repository URL`, `Category` (for this extension: `Agent setup`) and `What it does`.
@@ -66,7 +68,7 @@ Do not tag or push until all checks above pass and the diff has been reviewed.
 1. Open **Settings → Extensions → Add**.
 2. Enter `https://github.com/Alpusa/openchamber-skills-bank` or the local absolute path.
 3. Approve permissions:
-   - `files`: read/write project files (`.opencode/opencode.json(c)`).
+   - `files`: read/write project files (`.opencode/opencode.json(c)`, where `skill.use` policies are written).
    - `filesystem`: `~/Documents/opencode-skills/**`, `~/opencode-skills/**`, `~/.opencode-skills-bank/**`.
    - `opencodePlugin`: add the OpenCode plugin for automatic usage events.
    - local service: for **Import history** and junction/symlink project discovery.

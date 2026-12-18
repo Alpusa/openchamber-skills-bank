@@ -31,10 +31,10 @@ Los módulos UI reciben un objeto `app` con `{ host, state, els, actions }` y no
 
 ## Consecuencias
 
-- `main.js` baja de ~96 KB a ~27 KB y queda como orquestador.
+- `main.js` baja de ~96 KB a ~36 KB y queda como orquestador.
 - Los selectores de skills y la agregación de uso son funciones puras reutilizables y testeables.
 - El acceso a OpenChamber queda aislado en infrastructure/application; el dominio no depende de SDK ni DOM.
 - Se conservaron las pruebas existentes (actualizando imports) y el bundle esbuild IIFE sin cambios de comportamiento.
 - Plugin (`plugin/index.js`), servicio (`service/main.js`/`service/bundle.mjs`) y CLI de backfill (`scripts/*`) mantienen su contrato independiente.
 - Regla de mantenimiento: la lógica nueva va al dominio; las operaciones de host a aplicación; el render a UI; `main.js` solo conecta.
-- Estado actual v0.6.0: 29 pruebas, interfaz/documentación bilingües y servicio empaquetado.
+- Estado actual v0.7.0: 34 pruebas, interfaz/documentación bilingües, policies canónicas `skill.use` y servicio empaquetado.

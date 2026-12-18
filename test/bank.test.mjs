@@ -45,6 +45,25 @@ test("splitFrontmatter parses quoted and yaml descriptions", () => {
   assert.equal(tokens("abcd"), 1);
 });
 
+test("loadBank returns an empty bank when the skills folder does not exist yet", async () => {
+  const host = {
+    async listDir() {
+      const err = new Error("not found");
+      err.code = "NOT_FOUND";
+      throw err;
+    },
+    async readFile() {
+      const err = new Error("not found");
+      err.code = "NOT_FOUND";
+      throw err;
+    },
+  };
+  const bank = await loadBank(host, "~/Documents/opencode-skills");
+  assert.deepEqual(bank.skills, []);
+  assert.deepEqual(bank.packages, {});
+  assert.equal(bank.missingSkillsDir, true);
+});
+
 test("loadBank joins catalog metadata and packages", async () => {
   const root = "~/Documents/opencode-skills";
   const host = mockHost({

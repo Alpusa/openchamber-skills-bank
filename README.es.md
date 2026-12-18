@@ -2,12 +2,12 @@
 
 [English](README.md) · **Español**
 
-Extensión de OpenChamber para gestionar un banco personal de skills por proyecto usando la configuración nativa de OpenCode V2 (reglas `allow`/`deny` por ID, sin servidor propio de skills, puerto, copias materializadas ni junctions).
+Extensión de OpenChamber para gestionar un banco personal de skills por proyecto usando la configuración nativa de OpenCode V2: rutas en `skills` y `policies` (`skill.use` allow/deny por ID), sin servidor propio de skills ni copias materializadas o junctions. Un servicio local solo en loopback gestiona la importación, el backfill de historial y el descubrimiento de junctions.
 
 - Repositorio: <https://github.com/Alpusa/openchamber-skills-bank>
-- Instalar en OpenChamber: [Instalar Skills Bank](openchamber://extensions/install?url=https%3A%2F%2Fgithub.com%2FAlpusa%2Fopenchamber-skills-bank) · o pega la URL del repositorio en **Settings → Extensions → Add**
-- Versión: `0.6.1` · Licencia MIT
-- Probado con OpenChamber `2.10.2` y OpenCode `2.4.6`
+- Instalar en OpenChamber: [Instalar Skills Bank](openchamber://extensions/install?url=https%3A%2F%2Fgithub.com%2FAlpusa%2Fopenchamber-skills-bank) · o pega la URL del repositorio en **Configuración → Extensiones → Añadir**
+- Versión: `0.7.0` · Licencia MIT
+- Probado con OpenChamber `2.10.2` y OpenCode `2.6.4` (requiere OpenCode `>=2.2.3` para `skill.use` policies)
 
 ## Qué hace
 
@@ -16,10 +16,10 @@ Extensión de OpenChamber para gestionar un banco personal de skills por proyect
 - **Modo expandido** (página completa): layout de 3 columnas con paquetes, lista y detalle, más vistas `Proyecto` y `Uso`.
 - Lee un banco local con `skills/*/SKILL.md`, `packages.json` y `catalog.json`.
 - KPIs: skills activas, tokens estimados por sesión, ahorro estimado frente al banco completo y paquetes.
-- Activa/desactiva skills y aplica o suma paquetes escribiendo reglas explícitas por ID en `.opencode/opencode.json(c)`:
+- Activa/desactiva skills y aplica o suma paquetes escribiendo policies nativas por ID en `.opencode/opencode.json(c)`:
   - añade la ruta del banco a `skills`;
-  - escribe `allow <id>` (activa) o `deny <id>` (inactiva) para cada skill gestionada;
-  - conserva claves ajenas, comentarios, permisos de otros tipos y reglas de skills no gestionadas.
+  - escribe `{ "action": "skill.use", "resource": "<id>", "effect": "allow" | "deny" }` para cada skill gestionada;
+  - migra reglas antiguas de skills en `permissions` o `experimental.policies` y conserva claves ajenas, comentarios y policies que no sean de skills.
 - **Invocar bajo demanda**: lee `SKILL.md` y coloca sus instrucciones en el cuadro de chat sin enviarlas.
 - **Interfaz multiidioma**: español e inglés (selector `Auto` / `Español` / `English` en la barra superior; `Auto` detecta el idioma del navegador). La preferencia se guarda por usuario.
 
@@ -28,7 +28,7 @@ Extensión de OpenChamber para gestionar un banco personal de skills por proyect
 | Estado | Qué hace OpenCode | Coste |
 |---|---|---|
 | Activa | Anuncia la skill al modelo; puede cargarse automáticamente | `name + description` por sesión |
-| Inactiva | La regla `deny <id>` la oculta al modelo | 0 tokens de sesión |
+| Inactiva | La policy `skill.use` con efecto `deny` la oculta al modelo | 0 tokens de sesión |
 | Invocar | Carga manual desde el detalle de la skill | Solo al usarla |
 
 ## Cruce de skills del proyecto e importación al banco
@@ -68,24 +68,25 @@ npm run backfill -- --lang en      # salida/ayuda de CLI en inglés
 
 ## Instalación
 
-Requisitos: OpenChamber `>=2.10.0` (probado en `2.10.2`) con OpenCode V2.
+Requisitos: OpenChamber `>=2.10.0` (probado en `2.10.2`) y OpenCode `>=2.2.3` (probado en `2.6.4`).
 
-1. En OpenChamber abre **Settings → Extensions → Add**.
-2. Pega la URL del repositorio o la ruta absoluta de una copia local:
+1. Ten una carpeta local para el banco con un directorio `skills/` (por ejemplo `~/Documents/opencode-skills/skills`). `packages.json` y `catalog.json` son opcionales y pueden añadirse después.
+2. En OpenChamber abre **Configuración → Extensiones → Añadir**.
+3. Pega la URL del repositorio o la ruta absoluta de una copia local:
    - `https://github.com/Alpusa/openchamber-skills-bank`
    - `C:\Users\<usuario>\Documents\openchamber-skills-bank`
-3. Aprueba los permisos solicitados:
+4. Aprueba los permisos solicitados:
    - leer/escribir archivos del proyecto abierto (`files`);
    - leer el banco en `~/Documents/opencode-skills/**` o `~/opencode-skills/**` y el almacén de uso en `~/.opencode-skills-bank/**`;
    - añadir el plugin de OpenCode para registrar uso automático;
    - ejecutar un servicio local (para **Importar historial** y detectar skills del proyecto en junctions/symlinks).
-4. Abre el panel **Skills Bank** desde el rail o la página completa.
+5. Abre el panel **Skills Bank** desde el rail o la página completa.
 
 ### Permisos y privacidad
 
 - El historial de uso es **local** en `~/.opencode-skills-bank/usage` (JSONL).
 - El plugin y el servicio solo leen/escriben metadatos: ID de skill, hora, proyecto, sesión y origen. Nunca prompts ni contenido de conversaciones.
-- El servicio local escucha solo en `127.0.0.1` con el token de servicio de OpenChamber; no abre puertos públicos.
+- El servicio local escucha solo en `127.0.0.1`, exige el token de servicio de OpenChamber y rechaza todas las peticiones si no hay token configurado; no abre puertos públicos.
 - El servicio valida que `bankPath` sea una de las raíces permitidas, que el destino siempre quede en `<banco>/skills/<id>`, que `/finalize-skill-move` exija ID + checksum SHA-256 coincidente de copia y origen, y que `/rollback-skill-import` solo restaure backups dentro de `<banco>/.backups`. El backfill integrado solo escribe `~/.opencode-skills-bank/usage/events-backfill.jsonl`.
 - El backfill CLI (`npm run backfill`) requiere Node `>=22.5` por `node:sqlite`; la extensión usa el runtime de OpenChamber.
 
@@ -127,7 +128,7 @@ npm run validate
 
 - Las skills inactivas no se pueden cargar con `$`/`@skill-id` nativo; se invocan desde el botón **Invocar**.
 - Los tokens por skill son estimados; OpenCode no expone atribución exacta de tokens por skill.
-- La extensión reemplaza las reglas de permiso `skill` de los IDs que gestiona; conserva las de IDs ajenos.
+- La extensión reemplaza las policies `skill.use` de los IDs que gestiona; conserva las ajenas y migra las reglas antiguas de skills en `permissions`/`experimental.policies`.
 - Las skills que referencian archivos relativos necesitan permiso `external_directory` para la carpeta del banco.
 - Los patrones de filesystem son estáticos en el manifiesto; otras rutas de banco requieren ajustar el manifiesto o añadir un servicio local.
 - Solo se gestionan las skills del banco y las externas del ámbito del proyecto; las skills globales fuera del banco no aparecen en **Proyecto** y conservan sus propias reglas de OpenCode.
@@ -138,15 +139,15 @@ npm run validate
 
 La extensión se distribuye desde este repositorio Git: OpenChamber copia el paquete y lo ejecuta sin compilar, así que `panel/main.js` y `service/bundle.mjs` deben permanecer versionados.
 
-Release actual: [`v0.6.1`](https://github.com/Alpusa/openchamber-skills-bank/releases/tag/v0.6.1). Para publicar una nueva release, sigue la [Guía de publicación](docs/es/publishing.md):
+Release actual: [`v0.7.0`](https://github.com/Alpusa/openchamber-skills-bank/releases/tag/v0.7.0). Para publicar una nueva release, sigue la [Guía de publicación](docs/es/publishing.md):
 
 1. `npm ci && npm test && npm run build && npm run validate`
-2. Confirma que `panel/main.js` y `service/bundle.mjs` están actualizados y commiteados.
+2. Confirma que `panel/main.js` y `service/bundle.mjs` están actualizados y commiteados (`git diff --exit-code -- panel/main.js service/bundle.mjs`).
 3. Actualiza la versión en `package.json`, `package-lock.json`, `CHANGELOG.md` y `CHANGELOG.es.md`.
 4. Revisa `package.json` (versión, `engines.openchamber`, permisos).
-5. Haz commit, crea el tag `vX.Y.Z`, sube `main` y el tag, y crea la release en GitHub.
-6. Verifica la instalación desde **Settings → Extensions → Add** con `https://github.com/Alpusa/openchamber-skills-bank`.
-7. Opcional: solicita su inclusión en el directorio de OpenChamber escribiendo a `feedback@openchamber.dev` con el nombre de la extensión, URL del repositorio, categoría y una descripción breve.
+5. Haz commit, crea el tag `vX.Y.Z`, sube `main` y el tag, y crea la release en GitHub. CI también ejecuta el check oficial `bunx openchamber-guest-check .`.
+6. Verifica la instalación desde **Configuración → Extensiones → Añadir** con `https://github.com/Alpusa/openchamber-skills-bank`.
+7. Opcional: solicita su inclusión en el directorio de OpenChamber escribiendo a `feedback@openchamber.dev` con asunto `OpenChamber extension for the directory` y los campos exactos `Extension name`, `Repository URL`, `Category` (`Agent setup`) y `What it does`.
 
 ## Licencia
 

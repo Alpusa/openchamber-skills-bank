@@ -15,8 +15,10 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - uses: oven-sh/setup-bun@v2
       - run: npm ci
       - run: npm test
       - run: npm run build
       - run: npm run validate
+      - run: bunx openchamber-guest-check .
       - run: git diff --exit-code -- panel/main.js service/bundle.mjs

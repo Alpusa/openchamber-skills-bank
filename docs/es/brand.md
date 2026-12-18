@@ -22,7 +22,7 @@
 
 ## Usos
 
-- Icono de extensión en **Settings → Extensions** y en el rail (20–64 px).
+- Icono de extensión en **Configuración → Extensiones** y en el rail (20–64 px).
 - Marca de cabecera del panel compacto y expandido.
 - Wordmark sugerido: **Skills Bank** con tipografía del sistema/OpenChamber junto al icono; no forma parte del SVG del icono.
 - No deformar, rotar ni recolorear fuera de la paleta; no añadir texto dentro del icono para tamaños pequeños.

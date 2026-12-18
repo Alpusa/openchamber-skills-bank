@@ -13,7 +13,7 @@ El banco anterior mantenía skills curadas, paquetes por tipo de proyecto, catá
 - OpenCode V2 descubre skills en `.opencode/skills`, `~/.config/opencode/skills`, `.claude/skills`, `.agents/skills` y en el array `skills` de la configuración (incluye catálogos HTTP).
 - OpenCode V2 recarga configuración/skills en caliente sin reiniciar.
 - OpenCode V2 permite filtrar skills con permisos `skill` (`allow`/`ask`/`deny`) por proyecto/agente.
-- OpenChamber gestiona skills en Settings → Skills, ofrece selector `$` en el chat y un Skills Catalog desde repos Git.
+- OpenChamber gestiona skills en Configuración → Habilidades, ofrece selector `$` en el chat y un Skills Catalog desde repos Git.
 
 El objetivo del usuario es un banco personal por persona, con activación/desactivación por proyecto para ahorrar tokens, donde las skills activas puedan invocarse automáticamente y las inactivas no cuesten tokens y solo se carguen bajo demanda.
 
@@ -24,8 +24,8 @@ Adoptar la **arquitectura ligera**: una extensión de OpenChamber como interfaz 
 1. **Banco único configurable por usuario.** La ruta del banco se guarda en `host.storage` de la extensión (por defecto `~/Documents/opencode-skills`). El banco sigue siendo la fuente de verdad (`skills/`, `packages.json`, `catalog.json`).
 2. **Configuración nativa por proyecto.** La extensión escribe en el proyecto actual la configuración de OpenCode V2:
    - `skills: ["<bankPath>/skills"]`
-   - `permissions`: reglas explícitas `allow`/`deny` por ID de skill gestionada (evolucionado desde el modelo inicial `deny *` + `allow`; ver ADR-002).
-   Se preservan las claves ajenas del archivo y solo se gestionan las reglas `skill` y la entrada del banco en `skills`.
+   - `policies`: entradas explícitas `{ "action": "skill.use", "resource": "<id>", "effect": "allow" | "deny" }` por ID de skill gestionada (OpenCode `>=2.2.3`). La extensión migra reglas antiguas de skills en `permissions` / `experimental.policies` al guardar.
+   Se preservan las claves ajenas del archivo y solo se gestionan las policies `skill.use` y la entrada del banco en `skills`.
 3. **Activas vs. inactivas.**
    - Activas: OpenCode las anuncia al modelo (solo `name + description` por sesión) y el modelo puede cargarlas automáticamente.
    - Inactivas: `deny` las oculta al modelo y no consumen tokens de sesión.
@@ -58,16 +58,16 @@ Validado en proyecto temporal con OpenCode `v2.4.6` y banco de prueba con dos sk
 
 ## Plan de migración
 
-1. Instalar la extensión desde Settings → Extensions en OpenChamber y aprobar permisos.
+1. Instalar la extensión desde Configuración → Extensiones en OpenChamber y aprobar permisos.
 2. Probar en un proyecto temporal: configurar banco, activar/desactivar, verificar lista de skills y tokens.
 3. Migrar un proyecto real pequeño y comparar consumo/lista de skills.
 4. Retirar el runtime anterior (`scripts/skill-server.mjs`, `web/index.html`, plugin `~/.config/opencode/plugins/skill-server.ts`, materialización/junctions y comandos `/skill-*` obsoletos) cuando ya no sea necesario; reducir `skillctl` a mantenimiento del banco.
 
-## Estado de implementación (v0.6.0)
+## Estado de implementación (v0.7.0)
 
 La extensión vive en su propio repositorio (`openchamber-skills-bank`), separada del banco privado de skills (`opencode-skills`).
 
 - `package.json` con manifiesto OpenChamber (`skills-bank`, panel + página, capability `files`, patrones de filesystem del banco, servicio local empaquetado y plugin de OpenCode).
 - Código por capas bajo `src/` (`domain`, `application`, `infrastructure`, `ui`, composition root `main.js`), bundle `panel/main.js`, bundle `service/bundle.mjs` y `plugin/index.js`.
-- Interfaz bilingüe (español/inglés), layouts compacto y expandido, descubrimiento de proyecto con consentimiento, importación copiar/mover con verificación SHA-256 y backups, analítica/backfill de uso, pruebas (29/29) y documentación bilingüe.
-- Validado con OpenChamber `2.10.2` / OpenCode `2.4.6`; se distribuye desde el repositorio Git sin paso de compilación.
+- Interfaz bilingüe (español/inglés), layouts compacto y expandido, descubrimiento de proyecto con consentimiento, importación copiar/mover con verificación SHA-256 y backups, analítica/backfill de uso, pruebas (34/34) y documentación bilingüe.
+- Validado con OpenChamber `2.10.2` / OpenCode `2.6.4`; se distribuye desde el repositorio Git sin paso de compilación. Las policies usan entradas canónicas `skill.use` para que OpenCode y OpenChamber apliquen y muestren correctamente el estado activo.

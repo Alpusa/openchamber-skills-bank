@@ -4,6 +4,22 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.7.0] - 2026-12-18
+
+### Fixed
+- Native OpenCode policy format: the extension now writes canonical `policies` entries with `action: "skill.use"` (OpenCode `>=2.2.3`) instead of legacy `permissions` with `action: "skill"`, so OpenCode and OpenChamber apply the allow/deny rules and the active skill count reflects the real state. Legacy `permissions` and `experimental.policies` skill rules are migrated on save, preserving unmanaged rules and comments.
+- Importing a skill from an explicit `<skill>/SKILL.md` path now treats it as the full skill folder (copying/removing `references`, `LICENSE`, etc.) instead of a flat skill that only copied `SKILL.md`.
+- The local service is fail-closed: it rejects every request when `OPENCHAMBER_SERVICE_TOKEN` is empty.
+- Plugin usage log now enforces the documented 90-day retention in addition to the size/line limits.
+- Reimporting a skill preserves existing custom fields and `credits` entries in `catalog.json`.
+- A missing bank `skills/` folder now shows the empty state instead of a load error, with clearer onboarding guidance.
+- Spanish documentation uses Spanish UI labels (`Configuración → Extensiones → Añadir`).
+
+### Added
+- CI runs the official `bunx openchamber-guest-check .` in addition to local validation.
+- Tests expanded to 34: policy migration/canonical format, folder `SKILL.md` copy/move, fail-closed service, missing bank folder and catalog field preservation.
+- Docs updated for OpenCode `>=2.2.3` / tested `2.6.4`, canonical `skill.use` policies, required `skills/` folder and exact directory listing email fields.
+
 ## [0.6.1] - 2026-12-17
 
 ### Changed

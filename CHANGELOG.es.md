@@ -4,6 +4,22 @@
 
 Todos los cambios relevantes del proyecto se documentan aquí. El formato sigue [Keep a Changelog](https://keepachangelog.com/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.7.0] - 2026-12-18
+
+### Corregido
+- Formato nativo de policies de OpenCode: la extensión ahora escribe entradas canónicas en `policies` con `action: "skill.use"` (OpenCode `>=2.2.3`) en lugar del formato antiguo `permissions` con `action: "skill"`, para que OpenCode y OpenChamber apliquen las reglas allow/deny y el contador de skills activas refleje el estado real. Las reglas antiguas de skills en `permissions` y `experimental.policies` se migran al guardar, conservando reglas no gestionadas y comentarios.
+- Importar una skill desde una ruta explícita `<skill>/SKILL.md` ahora la trata como carpeta completa (copia/elimina `references`, `LICENSE`, etc.) en vez de una skill plana que solo copiaba `SKILL.md`.
+- El servicio local es fail-closed: rechaza todas las peticiones si `OPENCHAMBER_SERVICE_TOKEN` está vacío.
+- El log de uso del plugin ahora aplica la retención documentada de 90 días además de los límites de tamaño/líneas.
+- Reimportar una skill conserva campos personalizados y entradas de `credits` existentes en `catalog.json`.
+- Si falta la carpeta `skills/` del banco se muestra el estado vacío en vez de un error de carga, con una guía de inicio más clara.
+- La documentación en español usa etiquetas de UI en español (`Configuración → Extensiones → Añadir`).
+
+### Añadido
+- CI ejecuta el check oficial `bunx openchamber-guest-check .` además de la validación local.
+- Pruebas ampliadas a 34: formato canónico/migración de policies, copia/move desde `SKILL.md` de carpeta, servicio fail-closed, banco sin carpeta y preservación de campos del catálogo.
+- Documentación actualizada para OpenCode `>=2.2.3` / probado `2.6.4`, policies canónicas `skill.use`, carpeta `skills/` obligatoria y campos exactos del correo al directorio.
+
 ## [0.6.1] - 2026-12-17
 
 ### Cambiado

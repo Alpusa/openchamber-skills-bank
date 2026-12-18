@@ -258,6 +258,64 @@ test("scanProjectSkills reads JSONC with comments and trailing commas via jsonc-
   }
 });
 
+test("an explicit SKILL.md path imports the full skill folder, not a flat skill", () => {
+  const f = fixture();
+  try {
+    const sourcePath = ".opencode/skills/local-helper/SKILL.md";
+    const preview = inspectSkillImport({
+      directory: f.project,
+      sourcePath,
+      bankPath: f.bank,
+    });
+    assert.equal(preview.flatFile, false);
+    assert.equal(preview.filesCount, 3);
+    assert.equal(preview.id, "local-helper");
+    assert.deepEqual(preview.licenseFiles, ["LICENSE"]);
+
+    const copy = importSkillToBank({
+      directory: f.project,
+      sourcePath,
+      bankPath: f.bank,
+      mode: "copy",
+    });
+    assert.equal(copy.ok, true);
+    assert.equal(fs.readFileSync(path.join(f.bank, "skills", "local-helper", "references", "guide.md"), "utf8"), "Guía de uso\n");
+    assert.equal(fs.readFileSync(path.join(f.bank, "skills", "local-helper", "LICENSE"), "utf8"), "MIT License\n");
+    assert.ok(fs.existsSync(path.join(f.source, "references", "guide.md")));
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("move from an explicit SKILL.md path removes the whole source folder after checksum verification", () => {
+  const f = fixture();
+  try {
+    const sourcePath = ".opencode/skills/local-helper/SKILL.md";
+    const result = importSkillToBank({
+      directory: f.project,
+      sourcePath,
+      bankPath: f.bank,
+      mode: "move",
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.pendingMove, true);
+    assert.equal(fs.existsSync(f.source), true);
+    const removed = removeSkillSource({
+      directory: f.project,
+      sourcePath,
+      bankPath: f.bank,
+      id: "local-helper",
+      expectedChecksum: result.checksum,
+    });
+    assert.equal(removed.removedSource, true);
+    assert.equal(fs.existsSync(f.source), false);
+    assert.equal(fs.existsSync(path.join(f.bank, "skills", "local-helper", "references", "guide.md")), true);
+    assert.equal(fs.existsSync(path.join(f.bank, "skills", "local-helper", "LICENSE")), true);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
 test("replacing a skill restores the previous version if the final rename fails", () => {
   const f = fixture();
   try {
@@ -318,6 +376,52 @@ test("registerImportedSkill rejects a corrupt existing catalog without overwriti
     await assert.rejects(() => registerImportedSkill(host, f.bank, result), /catalog\.json/);
     assert.equal(store.writes, 0);
     assert.equal(store.content, corrupt);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("registerImportedSkill preserves existing custom fields and credits when reimporting", async () => {
+  const f = fixture();
+  try {
+    const result = importSkillToBank({
+      directory: f.project,
+      sourcePath: ".opencode/skills/local-helper",
+      bankPath: f.bank,
+      mode: "copy",
+    });
+    const originalCatalog = {
+      skills: {
+        "local-helper": {
+          category: "custom-category",
+          origin: "public",
+          license: "MIT",
+          customField: "keep-me",
+          credits: { repo: "owner/repo", author: "Someone", source: "old", note: "old note" },
+          tip: "custom tip",
+        },
+        alpha: { category: "design" },
+      },
+    };
+    const store = { content: JSON.stringify(originalCatalog, null, 2) };
+    const host = {
+      async readFile() {
+        return { content: store.content };
+      },
+      async writeFile(_path, content) {
+        store.content = content;
+      },
+    };
+    await registerImportedSkill(host, f.bank, result);
+    const entry = JSON.parse(store.content).skills["local-helper"];
+    assert.equal(entry.customField, "keep-me");
+    assert.equal(entry.category, "custom-category");
+    assert.equal(entry.tip, "custom tip");
+    assert.equal(entry.credits.repo, "owner/repo");
+    assert.equal(entry.credits.author, "Someone");
+    assert.match(entry.credits.note, /Verificar términos/);
+    assert.equal(entry.origin, "imported");
+    assert.ok(JSON.parse(store.content).skills.alpha);
   } finally {
     fs.rmSync(f.root, { recursive: true, force: true });
   }

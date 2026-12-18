@@ -2,7 +2,7 @@
 
 **English** · [Español](../es/bank-format.md)
 
-The extension expects a local bank with the structure below. The bank is the source of truth; the extension does not keep its own copies of skills (except the replacement backup described below).
+The extension expects a local bank with the structure below. The `skills/` directory must exist (it may start empty); `packages.json` and `catalog.json` are optional. The bank is the source of truth; the extension does not keep its own copies of skills (except the replacement backup described below).
 
 ```text
 my-bank/
@@ -74,7 +74,7 @@ Fields added by **Import to bank** (without removing existing fields):
 | `checksum` | SHA-256 of the copied file tree (integrity). |
 | `licenseFiles` | License/notice files detected at the skill root (for example `LICENSE`, `NOTICE`). |
 
-The extension updates `catalog.json` while preserving other IDs and keys. If the file exists but is not valid JSONC (or its `skills` field is not an object), the import is aborted, the bank copy is rolled back and the catalog is never overwritten.
+The extension updates `catalog.json` while preserving other IDs, keys and existing custom fields in the imported skill entry (including custom `credits` fields); only the fields listed above are updated. If the file exists but is not valid JSONC (or its `skills` field is not an object), the import is aborted, the bank copy is rolled back and the catalog is never overwritten.
 
 ## `packages.json`
 

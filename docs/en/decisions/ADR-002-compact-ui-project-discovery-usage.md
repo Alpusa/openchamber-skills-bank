@@ -21,10 +21,9 @@ The first extension UI hid packages and filters in the compact panel, did not di
 - `ctx.surface === "panel"` or narrow width → **compact**: one-line summary, `Skills / Packages / Project / Usage` tabs, visible controls and full-screen details.
 - Wide page → **expanded B+**: 3 columns (packages, list, detail) + `Project` and `Usage` views.
 
-### 3. Explicit per-ID permission rules
-- Instead of `deny *` + allows, explicit rules are written per managed skill (bank + authorized external skills): `allow` active, `deny` inactive.
-- The previous extension wildcard rule is removed; unrelated permissions (`external_directory`, etc.) and `skill` rules for unmanaged IDs are preserved.
-- Automatic migration occurs on the next save over older configurations.
+### 3. Explicit per-ID policies
+- Instead of `deny *` + allows, explicit `policies` entries with `action: "skill.use"` are written per managed skill (bank + authorized external skills): `allow` active, `deny` inactive.
+- The previous extension wildcard rule is removed; unrelated policies/permissions and unmanaged skill rules are preserved; legacy `permissions` / `experimental.policies` skill rules are migrated automatically on save.
 
 ### 4. Cross-checking existing skills with consent
 - `src/application/discovery-service.js` scans `.claude/skills`, `.agents/skills`, `.opencode/skills` and local paths in the `skills` array (with local service support for junctions/symlinks).
@@ -44,12 +43,12 @@ The first extension UI hid packages and filters in the compact panel, did not di
 
 - Per-ID permissions: with `allow alpha`, `deny beta` and a local skill `local-gamma`, the model saw `alpha` and `local-gamma`, not `beta`; `--standalone` confirmed unrelated skills are not hidden.
 - Plugin: `execute.before` receives `tool: "skill"`, `input: { id }`, `sessionID`, `id` (callId), and `ctx.location.project.canonical`; the JSONL event was written correctly.
-- Initial validation: 12/12 tests passing; esbuild build OK; manifest/patterns validated with `@openchamber/sdk`. Current v0.6.0 state: 29/29 tests, bundled local service and bilingual UI/docs.
+- Initial validation: 12/12 tests passing; esbuild build OK; manifest/patterns validated with `@openchamber/sdk`. Current v0.7.0 state: 34/34 tests, canonical `skill.use` policies, bundled local service and bilingual UI/docs.
 
 ## Consequences
 
 - The extension requires additional permissions when updating: `~/.opencode-skills-bank/**` pattern and **Add a plugin to OpenCode**.
 - The plugin runs inside OpenCode and only writes the usage file; failures never break OpenCode.
 - Per-skill tokens are estimates (body × invocations), not exact provider attribution.
-- Immediate service security/compatibility note: the local service is loopback-only with host token and validates allowed bank roots/paths (v0.6.0).
+- Local service security/compatibility note: the service is loopback-only, fail-closed with the host token, and validates allowed bank roots/paths (v0.7.0).
 - Future improvement: real-time capture while the panel is closed or cross-machine sync if needed.

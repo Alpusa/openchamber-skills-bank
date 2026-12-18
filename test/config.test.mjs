@@ -15,7 +15,7 @@ test("normalizeBankPath accepts supported bank roots and trims slashes", () => {
   assert.throws(() => normalizeBankPath("~/Documents/opencode-skills/../secret"), /Ruta no permitida/);
 });
 
-test("buildNextConfig writes per-ID rules for managed skills and preserves unrelated permissions", () => {
+test("buildNextConfig writes per-ID skill.use policies and preserves unrelated rules", () => {
   const config = {
     $schema: "https://opencode.ai/config.json",
     model: "deepseek/deepseek-flash",
@@ -34,13 +34,13 @@ test("buildNextConfig writes per-ID rules for managed skills and preserves unrel
     ["archify", "movicom", "external-one", "old-managed"],
   );
   assert.deepEqual(next.skills, ["./team-skills", "~/Documents/opencode-skills/skills"]);
-  assert.deepEqual(next.permissions, [
-    { action: "external_directory", resource: "~/bank/*", effect: "allow" },
-    { action: "skill", resource: "user-owned-skill", effect: "allow" },
-    { action: "skill", resource: "archify", effect: "allow" },
-    { action: "skill", resource: "external-one", effect: "allow" },
-    { action: "skill", resource: "movicom", effect: "deny" },
-    { action: "skill", resource: "old-managed", effect: "deny" },
+  assert.deepEqual(next.permissions, [{ action: "external_directory", resource: "~/bank/*", effect: "allow" }]);
+  assert.deepEqual(next.policies, [
+    { action: "skill.use", resource: "user-owned-skill", effect: "allow" },
+    { action: "skill.use", resource: "archify", effect: "allow" },
+    { action: "skill.use", resource: "external-one", effect: "allow" },
+    { action: "skill.use", resource: "movicom", effect: "deny" },
+    { action: "skill.use", resource: "old-managed", effect: "deny" },
   ]);
   assert.equal(next.model, "deepseek/deepseek-flash");
   const activeIds = activeFromConfig(next);
@@ -50,20 +50,36 @@ test("buildNextConfig writes per-ID rules for managed skills and preserves unrel
   assert.equal(activeIds.has("user-owned-skill"), true);
 });
 
-test("buildNextConfig migrates legacy allow-list + deny* config to per-ID rules", () => {
+test("buildNextConfig migrates legacy permissions and experimental.policies to canonical skill.use policies", () => {
   const legacy = {
     skills: ["~/Documents/opencode-skills/skills"],
     permissions: [
       { action: "skill", resource: "*", effect: "deny" },
       { action: "skill", resource: "archify", effect: "allow" },
     ],
+    experimental: {
+      policies: [
+        { action: "provider.use", resource: "openai", effect: "deny" },
+        { action: "skill.use", resource: "*", effect: "deny" },
+        { action: "skill.use", resource: "legacy-extra", effect: "allow" },
+      ],
+    },
+    policies: [
+      { action: "mcp.use", resource: "github", effect: "deny" },
+      { action: "skill.use", resource: "old-allowed", effect: "allow" },
+    ],
   };
   const migrated = buildNextConfig(legacy, "~/Documents/opencode-skills", ["archify"], ["archify", "beta"]);
-  assert.deepEqual(migrated.permissions, [
-    { action: "skill", resource: "archify", effect: "allow" },
-    { action: "skill", resource: "beta", effect: "deny" },
+  assert.deepEqual(migrated.permissions, []);
+  assert.deepEqual(migrated.experimental.policies, [{ action: "provider.use", resource: "openai", effect: "deny" }]);
+  assert.deepEqual(migrated.policies, [
+    { action: "skill.use", resource: "legacy-extra", effect: "allow" },
+    { action: "mcp.use", resource: "github", effect: "deny" },
+    { action: "skill.use", resource: "old-allowed", effect: "allow" },
+    { action: "skill.use", resource: "archify", effect: "allow" },
+    { action: "skill.use", resource: "beta", effect: "deny" },
   ]);
-  assert.ok(!migrated.permissions.some((rule) => rule.resource === "*"));
+  assert.ok(!migrated.policies.some((rule) => rule.resource === "*"));
 });
 
 test("applyConfigEdits keeps comments and unrelated keys, and is idempotent", () => {
@@ -84,8 +100,8 @@ test("applyConfigEdits keeps comments and unrelated keys, and is idempotent", ()
   assert.deepEqual(reparsed.skills, ["~/Documents/opencode-skills/skills"]);
   assert.deepEqual(reparsed.permissions, [
     { action: "external_directory", resource: "~/foo/*", effect: "allow" },
-    { action: "skill", resource: "archify", effect: "allow" },
   ]);
+  assert.deepEqual(reparsed.policies, [{ action: "skill.use", resource: "archify", effect: "allow" }]);
   const second = applyConfigEdits(updated, buildNextConfig(reparsed, "~/Documents/opencode-skills", ["archify"], ["archify"]));
   assert.deepEqual(parseConfigText(second), reparsed);
 });
@@ -96,10 +112,10 @@ test("invalid JSONC is rejected instead of overwritten", () => {
 
 test("activeFromConfig evaluates wildcard rules for known skill IDs", () => {
   const config = {
-    permissions: [
-      { action: "skill", resource: "*", effect: "deny" },
-      { action: "skill", resource: "flutter-*", effect: "allow" },
-      { action: "skill", resource: "archify", effect: "allow" },
+    policies: [
+      { action: "skill.use", resource: "*", effect: "deny" },
+      { action: "skill.use", resource: "flutter-*", effect: "allow" },
+      { action: "skill.use", resource: "archify", effect: "allow" },
     ],
   };
   assert.deepEqual([...activeFromConfig(config, ["flutter-code-auditor", "archify"])].sort(), [
@@ -109,17 +125,14 @@ test("activeFromConfig evaluates wildcard rules for known skill IDs", () => {
   assert.equal(activeFromConfig(config, ["movicom"]).has("movicom"), false);
 
   const allowAll = {
-    permissions: [
-      { action: "skill", resource: "*", effect: "allow" },
-      { action: "skill", resource: "danger-*", effect: "deny" },
+    policies: [
+      { action: "skill.use", resource: "*", effect: "allow" },
+      { action: "skill.use", resource: "danger-*", effect: "deny" },
     ],
   };
-  const active = activeFromConfig(allowAll, ["alpha", "danger-zone"]);
+  const active = activeFromConfig(allowAll, ["alpha", "danger-zone", "danger-x"]);
   assert.equal(active.has("alpha"), true);
   assert.equal(active.has("danger-zone"), false);
-  assert.equal(packActiveWithoutIds(allowAll).size, 0);
+  assert.equal(active.has("danger-x"), false);
+  assert.equal(activeFromConfig(allowAll).size, 0);
 });
-
-function packActiveWithoutIds(config) {
-  return activeFromConfig(config);
-}

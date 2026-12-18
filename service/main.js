@@ -103,7 +103,8 @@ export function createServiceServer(options = {}) {
   return http.createServer(async (req, res) => {
     try {
       const auth = req.headers.authorization || "";
-      if (token && auth !== `Bearer ${token}`) return json(res, 401, { ok: false, error: "unauthorized" });
+      // Sin token configurado el servicio queda inaccesible (fail-closed).
+      if (!token || auth !== `Bearer ${token}`) return json(res, 401, { ok: false, error: "unauthorized" });
       const url = new URL(req.url, "http://127.0.0.1");
       if (req.method === "GET" && url.pathname === "/health") return json(res, 200, { ok: true });
 

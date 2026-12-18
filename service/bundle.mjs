@@ -1174,8 +1174,12 @@ function resolveSkillSource(directory, sourcePath) {
       throw new Error("La carpeta no contiene un archivo SKILL.md.");
     }
   } else if (stat.isFile() && candidate.toLowerCase().endsWith(".md")) {
-    flatFile = candidate;
     sourceDir = path2.dirname(candidate);
+    if (path2.basename(candidate).toLowerCase() === "skill.md") {
+      flatFile = null;
+    } else {
+      flatFile = candidate;
+    }
   } else {
     throw new Error("La ruta debe ser una carpeta de skill o un archivo SKILL.md / .md.");
   }
@@ -1595,7 +1599,7 @@ function createServiceServer(options = {}) {
   return http.createServer(async (req, res) => {
     try {
       const auth = req.headers.authorization || "";
-      if (token && auth !== `Bearer ${token}`) return json(res, 401, { ok: false, error: "unauthorized" });
+      if (!token || auth !== `Bearer ${token}`) return json(res, 401, { ok: false, error: "unauthorized" });
       const url = new URL(req.url, "http://127.0.0.1");
       if (req.method === "GET" && url.pathname === "/health") return json(res, 200, { ok: true });
       if (req.method === "POST" && url.pathname === "/project-skills") {

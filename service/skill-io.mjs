@@ -184,8 +184,13 @@ export function resolveSkillSource(directory, sourcePath) {
       throw new Error("La carpeta no contiene un archivo SKILL.md.");
     }
   } else if (stat.isFile() && candidate.toLowerCase().endsWith(".md")) {
-    flatFile = candidate;
     sourceDir = path.dirname(candidate);
+    // Un archivo llamado SKILL.md representa la skill de carpeta completa, no una skill plana.
+    if (path.basename(candidate).toLowerCase() === "skill.md") {
+      flatFile = null;
+    } else {
+      flatFile = candidate;
+    }
   } else {
     throw new Error("La ruta debe ser una carpeta de skill o un archivo SKILL.md / .md.");
   }

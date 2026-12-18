@@ -90,12 +90,16 @@ export async function registerImportedSkill(host, bankPath, result) {
     existingSkills[result.id] && typeof existingSkills[result.id] === "object" ? existingSkills[result.id] : {};
   const now = new Date().toISOString();
   const license = result.license || existing.license || "unverified";
+  const existingCredits =
+    existing.credits && typeof existing.credits === "object" && !Array.isArray(existing.credits) ? existing.credits : {};
   const entry = {
+    ...existing,
     category: existing.category || "imported",
     origin: "imported",
     license,
     credits: {
-      source: result.sourceDir || result.sourceInput || existing?.credits?.source || "importada",
+      ...existingCredits,
+      source: result.sourceDir || result.sourceInput || existingCredits.source || "importada",
       note: `Copia de respaldo importada el ${now} (${result.mode === "move" ? "movida" : "copiada"}). Licencia detectada: ${license}. Verificar términos antes de redistribuir.`,
     },
     tip: existing.tip || "",

@@ -4,6 +4,7 @@ import path from "node:path";
 
 const MAX_BYTES = 384 * 1024;
 const KEEP_LINES = 1500;
+const RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 const seenCalls = new Set();
 
 function usageFile() {
@@ -13,9 +14,20 @@ function usageFile() {
 function trimIfNeeded(file) {
   try {
     const stat = fs.statSync(file);
-    if (stat.size <= MAX_BYTES) return;
     const lines = fs.readFileSync(file, "utf8").split(/\r?\n/).filter(Boolean);
-    fs.writeFileSync(file, lines.slice(-KEEP_LINES).join("\n") + "\n", "utf8");
+    const minTs = Date.now() - RETENTION_MS;
+    const retained = lines.filter((line) => {
+      try {
+        const event = JSON.parse(line);
+        const ts = Date.parse(event.ts);
+        return Number.isFinite(ts) && ts >= minTs;
+      } catch {
+        return false;
+      }
+    });
+    const trimmed = retained.slice(-KEEP_LINES);
+    if (stat.size <= MAX_BYTES && trimmed.length === lines.length) return;
+    fs.writeFileSync(file, trimmed.join("\n") + (trimmed.length ? "\n" : ""), "utf8");
   } catch {
     /* no-op */
   }

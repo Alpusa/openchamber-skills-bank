@@ -24,8 +24,8 @@ Adopt a **lightweight architecture**: an OpenChamber extension as the UI and nat
 1. **Single user-configurable bank.** The bank path is stored in extension `host.storage` (default `~/Documents/opencode-skills`). The bank remains the source of truth (`skills/`, `packages.json`, `catalog.json`).
 2. **Native per-project configuration.** The extension writes OpenCode V2 configuration in the current project:
    - `skills: ["<bankPath>/skills"]`
-   - `permissions`: explicit `allow`/`deny` rules per managed skill ID (evolved from the initial `deny *` + `allow` model; see ADR-002).
-   Unrelated file keys are preserved and only managed `skill` rules and the bank entry in `skills` are touched.
+   - `policies`: explicit `{ "action": "skill.use", "resource": "<id>", "effect": "allow" | "deny" }` entries per managed skill ID (OpenCode `>=2.2.3`). The extension migrates legacy `permissions` / `experimental.policies` skill rules on save.
+   Unrelated file keys are preserved and only managed `skill.use` policies and the bank entry in `skills` are touched.
 3. **Active vs. inactive.**
    - Active: OpenCode advertises them to the model (only `name + description` per session) and the model can load them automatically.
    - Inactive: `deny` hides them from the model and consumes zero session tokens.
@@ -63,11 +63,11 @@ Validated in a temporary project with OpenCode `v2.4.6` and a test bank with two
 3. Migrate a small real project and compare skill list/usage.
 4. Retire the legacy `scripts/skill-server.mjs`, `web/index.html`, `~/.config/opencode/plugins/skill-server.ts`, materialization/junctions and obsolete `/skill-*` commands when no longer needed; reduce `skillctl` to bank maintenance.
 
-## Implementation status (v0.6.0)
+## Implementation status (v0.7.0)
 
 The extension lives in its own repository (`openchamber-skills-bank`), separate from the private skills bank (`opencode-skills`).
 
 - `package.json` with OpenChamber manifest (`skills-bank`, panel + page, `files` capability, bank filesystem patterns, bundled local service and OpenCode plugin).
 - Layered code under `src/` (`domain`, `application`, `infrastructure`, `ui`, composition root `main.js`), bundled `panel/main.js`, bundled `service/bundle.mjs` and `plugin/index.js`.
-- Bilingual UI (Spanish/English), compact and expanded layouts, project discovery with consent, import copy/move with SHA-256 verification and backups, usage analytics/backfill, tests (29/29) and bilingual documentation.
-- Validated against OpenChamber `2.10.2` / OpenCode `2.4.6`; published from the Git repository without a build step.
+- Bilingual UI (Spanish/English), compact and expanded layouts, project discovery with consent, import copy/move with SHA-256 verification and backups, usage analytics/backfill, tests (34/34) and bilingual documentation.
+- Validated against OpenChamber `2.10.2` / OpenCode `2.6.4`; published from the Git repository without a build step. Policies use canonical `skill.use` entries so OpenCode and OpenChamber apply and display the active state correctly.

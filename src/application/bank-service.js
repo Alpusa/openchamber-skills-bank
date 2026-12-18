@@ -8,7 +8,16 @@ export async function loadSkillContent(host, bankPath, id) {
 
 export async function loadBank(host, bankPath) {
   const skillsDir = `${bankPath}/skills`;
-  const { entries } = await host.listDir(skillsDir);
+  let entries = [];
+  try {
+    ({ entries } = await host.listDir(skillsDir));
+  } catch (error) {
+    // Un banco aún sin crear no debe romper el panel: se muestra el estado vacío y la ruta configurable.
+    if (error?.code === "NOT_FOUND") {
+      return { skills: [], packages: {}, missingSkillsDir: true };
+    }
+    throw error;
+  }
   const dirs = entries.filter((entry) => entry.kind === "directory").sort((a, b) => a.name.localeCompare(b.name));
 
   let catalog = {};

@@ -2,12 +2,12 @@
 
 **English** · [Español](README.es.md)
 
-OpenChamber extension to manage a personal skills bank per project using native OpenCode V2 configuration (`allow`/`deny` rules per skill ID, with no custom skills server, port, materialized copies or junctions).
+OpenChamber extension to manage a personal skills bank per project using native OpenCode V2 configuration: `skills` paths plus `policies` (`skill.use` allow/deny per skill ID), with no dedicated skills server or materialized copies/junctions. A loopback-only local service handles import, history backfill and junction discovery.
 
 - Repository: <https://github.com/Alpusa/openchamber-skills-bank>
 - Install in OpenChamber: [Install Skills Bank](openchamber://extensions/install?url=https%3A%2F%2Fgithub.com%2FAlpusa%2Fopenchamber-skills-bank) · or paste the repository URL in **Settings → Extensions → Add**
-- Version: `0.6.1` · MIT License
-- Tested with OpenChamber `2.10.2` and OpenCode `2.4.6`
+- Version: `0.7.0` · MIT License
+- Tested with OpenChamber `2.10.2` and OpenCode `2.6.4` (requires OpenCode `>=2.2.3` for `skill.use` policies)
 
 ## Features
 
@@ -16,10 +16,10 @@ OpenChamber extension to manage a personal skills bank per project using native 
 - **Expanded mode** (full page): 3-column layout with packages, skill list and detail, plus `Project` and `Usage` views.
 - Reads a local bank with `skills/*/SKILL.md`, `packages.json` and `catalog.json`.
 - KPIs: active skills, estimated tokens per session, estimated savings versus the whole bank, and packages.
-- Enables/disables skills and applies or adds packages by writing explicit per-ID rules in `.opencode/opencode.json(c)`:
+- Enables/disables skills and applies or adds packages by writing native per-ID policies in `.opencode/opencode.json(c)`:
   - adds the bank path to `skills`;
-  - writes `allow <id>` (active) or `deny <id>` (inactive) for each managed skill;
-  - preserves unrelated keys, comments, other permissions and rules for unmanaged skills.
+  - writes `{ "action": "skill.use", "resource": "<id>", "effect": "allow" | "deny" }` policies for each managed skill;
+  - migrates legacy skill rules from `permissions` or `experimental.policies` and preserves unrelated keys, comments and non-skill policies.
 - **Invoke on demand**: reads `SKILL.md` and puts its instructions into the chat composer without sending them.
 - **Multilingual UI**: Spanish and English (`Auto` / `Español` / `English` selector in the top bar; `Auto` follows the browser language). The preference is stored per user.
 
@@ -28,7 +28,7 @@ OpenChamber extension to manage a personal skills bank per project using native 
 | State | What OpenCode does | Cost |
 |---|---|---|
 | Active | Advertises the skill to the model; it can be loaded automatically | `name + description` per session |
-| Inactive | `deny <id>` rule hides it from the model | 0 session tokens |
+| Inactive | `skill.use` policy with effect `deny` hides it from the model | 0 session tokens |
 | Invoke | Manual load from the skill details | Only when used |
 
 ## Project skill discovery and bank import
@@ -68,24 +68,25 @@ npm run backfill -- --lang en      # English CLI output/help
 
 ## Installation
 
-Requirements: OpenChamber `>=2.10.0` (tested on `2.10.2`) with OpenCode V2.
+Requirements: OpenChamber `>=2.10.0` (tested on `2.10.2`) and OpenCode `>=2.2.3` (tested on `2.6.4`).
 
-1. In OpenChamber open **Settings → Extensions → Add**.
-2. Paste the repository URL or the absolute path of a local checkout:
+1. Have a local bank folder with a `skills/` directory (for example `~/Documents/opencode-skills/skills`). `packages.json` and `catalog.json` are optional and can be added later.
+2. In OpenChamber open **Settings → Extensions → Add**.
+3. Paste the repository URL or the absolute path of a local checkout:
    - `https://github.com/Alpusa/openchamber-skills-bank`
    - `C:\Users\<user>\Documents\openchamber-skills-bank`
-3. Approve the requested permissions:
+4. Approve the requested permissions:
    - read/write files in the open project (`files`);
    - read the bank at `~/Documents/opencode-skills/**` or `~/opencode-skills/**` and the usage store at `~/.opencode-skills-bank/**`;
    - add the OpenCode plugin for automatic token usage tracking;
    - run a local service (for **Import history** and project discovery across junctions/symlinks).
-4. Open the **Skills Bank** panel from the rail or the full page.
+5. Open the **Skills Bank** panel from the rail or the full page.
 
 ### Permissions and privacy
 
 - Usage history is **local** under `~/.opencode-skills-bank/usage` (JSONL).
 - The plugin and service only read/write metadata: skill ID, time, project, session and trigger. Never prompts or conversation content.
-- The local service listens only on `127.0.0.1` with the OpenChamber service token; it never opens public ports.
+- The local service listens only on `127.0.0.1`, requires the OpenChamber service token and rejects every request if no token is configured; it never opens public ports.
 - The service validates that `bankPath` is one of the allowed roots, targets stay under `<bank>/skills/<id>`, `/finalize-skill-move` requires the skill ID plus matching copy/source SHA-256 checksums, and `/rollback-skill-import` only restores backups inside `<bank>/.backups`. The integrated backfill only writes `~/.opencode-skills-bank/usage/events-backfill.jsonl`.
 - The CLI backfill (`npm run backfill`) requires Node `>=22.5` because of `node:sqlite`; the extension uses the OpenChamber runtime.
 
@@ -127,7 +128,7 @@ npm run validate
 
 - Inactive skills cannot be loaded with native `$`/`@skill-id`; use the **Invoke** button.
 - Token usage per skill is estimated; OpenCode does not expose exact per-skill token attribution.
-- The extension replaces `skill` permission rules for the IDs it manages; unrelated IDs are preserved.
+- The extension replaces `skill.use` policies for the IDs it manages; unrelated policies are preserved and legacy `permissions`/`experimental.policies` skill rules are migrated.
 - Skills that reference relative files need `external_directory` permission for the bank folder.
 - Filesystem patterns are static in the manifest; other bank paths require editing the manifest or adding a local service.
 - Only bank skills and project-scoped external skills are managed; global skills outside the bank are not listed in **Project** and keep their own OpenCode rules.
@@ -138,15 +139,15 @@ npm run validate
 
 The extension is distributed from this Git repository: OpenChamber copies the package and runs it without building, so `panel/main.js` and `service/bundle.mjs` must stay committed.
 
-Current release: [`v0.6.1`](https://github.com/Alpusa/openchamber-skills-bank/releases/tag/v0.6.1). To publish a new release, follow the full [Publishing guide](docs/en/publishing.md):
+Current release: [`v0.7.0`](https://github.com/Alpusa/openchamber-skills-bank/releases/tag/v0.7.0). To publish a new release, follow the full [Publishing guide](docs/en/publishing.md):
 
 1. `npm ci && npm test && npm run build && npm run validate`
-2. Confirm `panel/main.js` and `service/bundle.mjs` are up to date and committed.
+2. Confirm `panel/main.js` and `service/bundle.mjs` are up to date and committed (`git diff --exit-code -- panel/main.js service/bundle.mjs`).
 3. Update the version in `package.json`, `package-lock.json`, `CHANGELOG.md` and `CHANGELOG.es.md`.
 4. Review `package.json` (version, `engines.openchamber`, permissions).
-5. Commit, create tag `vX.Y.Z`, push `main` and the tag, and create the GitHub release.
+5. Commit, create tag `vX.Y.Z`, push `main` and the tag, and create the GitHub release. CI also runs the official `bunx openchamber-guest-check .`.
 6. Verify installation from **Settings → Extensions → Add** using `https://github.com/Alpusa/openchamber-skills-bank`.
-7. Optional: request a listing in the OpenChamber directory by emailing `feedback@openchamber.dev` with the extension name, repository URL, category and a short description.
+7. Optional: request a listing in the OpenChamber directory by emailing `feedback@openchamber.dev` with subject `OpenChamber extension for the directory` and the exact fields `Extension name`, `Repository URL`, `Category` (`Agent setup`) and `What it does`.
 
 ## License
 

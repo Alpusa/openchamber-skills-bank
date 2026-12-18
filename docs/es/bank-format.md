@@ -2,7 +2,7 @@
 
 [English](../en/bank-format.md) · **Español**
 
-La extensión espera un banco local con esta estructura. El banco es la fuente de verdad; la extensión no guarda copias propias de las skills (salvo el respaldo de reemplazos descrito abajo).
+La extensión espera un banco local con esta estructura. El directorio `skills/` debe existir (puede empezar vacío); `packages.json` y `catalog.json` son opcionales. El banco es la fuente de verdad; la extensión no guarda copias propias de las skills (salvo el respaldo de reemplazos descrito abajo).
 
 ```text
 mi-banco/
@@ -74,7 +74,7 @@ Campos añadidos por **Importar al banco** (sin borrar los anteriores):
 | `checksum` | SHA-256 del árbol de archivos copiados (integridad). |
 | `licenseFiles` | Archivos de licencia/aviso detectados en la raíz de la skill (p. ej. `LICENSE`, `NOTICE`). |
 
-La extensión actualiza `catalog.json` conservando el resto de IDs y claves. Si el archivo existe pero no es un JSONC válido (o su campo `skills` no es un objeto), la importación se cancela, se revierte la copia en el banco y no se sobrescribe el catálogo.
+La extensión actualiza `catalog.json` conservando el resto de IDs, claves y campos personalizados existentes en la entrada de la skill importada (incluidos campos extra de `credits`); solo actualiza los campos listados arriba. Si el archivo existe pero no es un JSONC válido (o su campo `skills` no es un objeto), la importación se cancela, se revierte la copia en el banco y no se sobrescribe el catálogo.
 
 ## `packages.json`
 

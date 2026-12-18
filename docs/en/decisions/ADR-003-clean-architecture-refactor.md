@@ -31,10 +31,10 @@ UI modules receive an `app` object with `{ host, state, els, actions }` and neve
 
 ## Consequences
 
-- `main.js` drops from ~96 KB to ~27 KB and remains an orchestrator.
+- `main.js` drops from ~96 KB to ~36 KB and remains an orchestrator.
 - Skill selectors and usage aggregation are pure reusable, testable functions.
 - OpenChamber access is isolated in infrastructure/application; the domain depends on neither SDK nor DOM.
 - Existing tests were preserved (imports updated) and the esbuild IIFE bundle kept the same behavior.
 - Plugin (`plugin/index.js`), service (`service/main.js`/`service/bundle.mjs`) and backfill CLI (`scripts/*`) keep independent contracts.
 - Maintenance rule: new logic goes to domain; host operations to application; rendering to UI; `main.js` only connects.
-- Current v0.6.0 state: 29 tests, bilingual UI/docs and bundled service.
+- Current v0.7.0 state: 34 tests, bilingual UI/docs, canonical `skill.use` policies and bundled service.

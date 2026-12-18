@@ -4067,6 +4067,7 @@ ${GUEST_UI_LOOK_CSS}`;
   // src/domain/config.js
   var MANAGED_SKILLS_SUFFIX = "/opencode-skills/skills";
   var BANK_PATTERNS = [/^~\/Documents\/opencode-skills\/?$/, /^~\/opencode-skills\/?$/];
+  var SKILL_POLICY_ACTION = "skill.use";
   function normalizeBankPath(input) {
     const raw = String(input || "").trim().replace(/\\/g, "/").replace(/\/+$/, "");
     if (!BANK_PATTERNS.some((re) => re.test(raw))) {
@@ -4089,15 +4090,34 @@ ${GUEST_UI_LOOK_CSS}`;
   }
   function matchesSkillResource(pattern, id) {
     if (pattern === id || pattern === "*") return true;
-    if (!pattern.includes("*")) return false;
-    const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
+    if (!pattern.includes("*") && !pattern.includes("?")) return false;
+    const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
     return new RegExp(`^${escaped}$`).test(id);
   }
+  function isSkillPolicyRule(rule) {
+    return Boolean(rule) && (rule.action === SKILL_POLICY_ACTION || rule.action === "skill") && typeof rule.resource === "string";
+  }
+  function collectSkillRules(config) {
+    const rules = [];
+    if (Array.isArray(config?.permissions)) {
+      for (const rule of config.permissions) {
+        if (!rule || rule.action !== "skill" || typeof rule.resource !== "string") continue;
+        if (rule.effect === "allow" || rule.effect === "ask" || rule.effect === "deny") rules.push(rule);
+      }
+    }
+    for (const list of [config?.experimental?.policies, config?.policies]) {
+      if (!Array.isArray(list)) continue;
+      for (const rule of list) {
+        if (!isSkillPolicyRule(rule)) continue;
+        if (rule.effect === "allow" || rule.effect === "ask" || rule.effect === "deny") rules.push(rule);
+      }
+    }
+    return rules;
+  }
   function skillEffect(config, id) {
-    const rules = Array.isArray(config?.permissions) ? config.permissions : [];
+    const rules = collectSkillRules(config);
     let effect = null;
     for (const rule of rules) {
-      if (!rule || rule.action !== "skill" || typeof rule.resource !== "string") continue;
       if (!matchesSkillResource(rule.resource, id)) continue;
       if (rule.effect === "allow" || rule.effect === "ask" || rule.effect === "deny") {
         effect = rule.effect;
@@ -4106,11 +4126,10 @@ ${GUEST_UI_LOOK_CSS}`;
     return effect;
   }
   function activeFromConfig(config, skillIds = null) {
-    const rules = Array.isArray(config?.permissions) ? config.permissions : [];
+    const rules = collectSkillRules(config);
     const states = /* @__PURE__ */ new Map();
     for (const rule of rules) {
-      if (!rule || rule.action !== "skill" || typeof rule.resource !== "string") continue;
-      if (rule.resource.includes("*")) {
+      if (rule.resource.includes("*") || rule.resource.includes("?")) {
         if (rule.resource === "*" && rule.effect === "deny") states.clear();
         continue;
       }
@@ -4139,26 +4158,78 @@ ${GUEST_UI_LOOK_CSS}`;
     const managedSet = new Set(managed);
     const removeSet = new Set(removeRuleIds);
     const currentPermissions = Array.isArray(config.permissions) ? config.permissions : [];
-    const keptPermissions = currentPermissions.filter((rule) => {
-      if (!rule || rule.action !== "skill") return true;
-      if (rule.resource === "*") return false;
-      if (managedSet.has(rule.resource)) return false;
-      if (removeSet.has(rule.resource)) return false;
-      return true;
-    });
-    const nextPermissions = [
-      ...keptPermissions,
-      ...managed.map((id) => ({ action: "skill", resource: id, effect: active2.has(id) ? "allow" : "deny" }))
+    const keptPermissions = [];
+    const convertedFromPermissions = [];
+    for (const rule of currentPermissions) {
+      if (!rule || rule.action !== "skill") {
+        keptPermissions.push(rule);
+        continue;
+      }
+      if (typeof rule.resource !== "string") continue;
+      if (rule.resource === "*" || managedSet.has(rule.resource) || removeSet.has(rule.resource)) continue;
+      if (rule.effect === "allow" || rule.effect === "deny") {
+        convertedFromPermissions.push({ action: SKILL_POLICY_ACTION, resource: rule.resource, effect: rule.effect });
+      }
+    }
+    const currentPolicies = Array.isArray(config.policies) ? config.policies : [];
+    const keptPolicies = [];
+    const keptPolicyResources = /* @__PURE__ */ new Set();
+    for (const rule of currentPolicies) {
+      if (!rule || rule.action !== SKILL_POLICY_ACTION) {
+        keptPolicies.push(rule);
+        continue;
+      }
+      if (typeof rule.resource !== "string") continue;
+      if (rule.resource === "*" || managedSet.has(rule.resource) || removeSet.has(rule.resource)) continue;
+      if (rule.effect !== "allow" && rule.effect !== "deny") continue;
+      keptPolicies.push(rule);
+      keptPolicyResources.add(rule.resource);
+    }
+    const convertedFromExperimental = [];
+    let nextExperimental = config.experimental;
+    if (config.experimental && Array.isArray(config.experimental.policies)) {
+      const keptExperimentalPolicies = [];
+      for (const rule of config.experimental.policies) {
+        if (!isSkillPolicyRule(rule)) {
+          keptExperimentalPolicies.push(rule);
+          continue;
+        }
+        if (rule.resource === "*" || managedSet.has(rule.resource) || removeSet.has(rule.resource)) continue;
+        if (rule.effect === "allow" || rule.effect === "deny") {
+          convertedFromExperimental.push({ action: SKILL_POLICY_ACTION, resource: rule.resource, effect: rule.effect });
+        }
+      }
+      nextExperimental = { ...config.experimental, policies: keptExperimentalPolicies };
+    }
+    const converted = [...convertedFromPermissions, ...convertedFromExperimental].filter(
+      (rule) => !keptPolicyResources.has(rule.resource)
+    );
+    const nextPolicies = [
+      ...converted,
+      ...keptPolicies,
+      ...managed.map((id) => ({
+        action: SKILL_POLICY_ACTION,
+        resource: id,
+        effect: active2.has(id) ? "allow" : "deny"
+      }))
     ];
-    return { ...config, skills: nextSkills, permissions: nextPermissions };
+    const nextConfig = { ...config, skills: nextSkills, policies: nextPolicies };
+    if (config.permissions !== void 0) nextConfig.permissions = keptPermissions;
+    if (nextExperimental !== void 0) nextConfig.experimental = nextExperimental;
+    return nextConfig;
   }
   function applyConfigEdits(originalText, nextConfig) {
     const options = { formattingOptions: { insertSpaces: true, tabSize: 2, eol: "\n" } };
     let text = originalText;
-    let edits = modify(text, ["skills"], nextConfig.skills, options);
-    text = applyEdits(text, edits);
-    edits = modify(text, ["permissions"], nextConfig.permissions, options);
-    return applyEdits(text, edits);
+    text = applyEdits(text, modify(text, ["skills"], nextConfig.skills, options));
+    text = applyEdits(text, modify(text, ["policies"], nextConfig.policies, options));
+    if (Object.prototype.hasOwnProperty.call(nextConfig, "permissions")) {
+      text = applyEdits(text, modify(text, ["permissions"], nextConfig.permissions, options));
+    }
+    if (nextConfig.experimental && Array.isArray(nextConfig.experimental.policies)) {
+      text = applyEdits(text, modify(text, ["experimental", "policies"], nextConfig.experimental.policies, options));
+    }
+    return text;
   }
 
   // src/domain/usage.js
@@ -10751,7 +10822,15 @@ ${description}`),
   }
   async function loadBank(host2, bankPath) {
     const skillsDir = `${bankPath}/skills`;
-    const { entries } = await host2.listDir(skillsDir);
+    let entries = [];
+    try {
+      ({ entries } = await host2.listDir(skillsDir));
+    } catch (error) {
+      if (error?.code === "NOT_FOUND") {
+        return { skills: [], packages: {}, missingSkillsDir: true };
+      }
+      throw error;
+    }
     const dirs = entries.filter((entry) => entry.kind === "directory").sort((a, b) => a.name.localeCompare(b.name));
     let catalog = {};
     try {
@@ -10985,12 +11064,15 @@ ${description}`),
     const existing = existingSkills[result.id] && typeof existingSkills[result.id] === "object" ? existingSkills[result.id] : {};
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const license = result.license || existing.license || "unverified";
+    const existingCredits = existing.credits && typeof existing.credits === "object" && !Array.isArray(existing.credits) ? existing.credits : {};
     const entry = {
+      ...existing,
       category: existing.category || "imported",
       origin: "imported",
       license,
       credits: {
-        source: result.sourceDir || result.sourceInput || existing?.credits?.source || "importada",
+        ...existingCredits,
+        source: result.sourceDir || result.sourceInput || existingCredits.source || "importada",
         note: `Copia de respaldo importada el ${now} (${result.mode === "move" ? "movida" : "copiada"}). Licencia detectada: ${license}. Verificar t\xE9rminos antes de redistribuir.`
       },
       tip: existing.tip || "",
@@ -11142,11 +11224,11 @@ ${description}`),
       "error.noProjectTitle": "Sin proyecto abierto",
       "error.noProjectBody": "Abre un proyecto para activar skills.",
       "bank.saved": "Ruta del banco guardada.",
-      "bank.missingSkills": "No existe la carpeta {path}/skills",
+      "bank.missingSkills": "No existe la carpeta {path}/skills. Cr\xE9ala con tus skills (packages.json y catalog.json son opcionales) o elige un banco existente.",
       "error.loadTitle": "No se pudo cargar el banco o la configuraci\xF3n",
       "history.imported": "Historial importado: {imported} eventos de {allowed} skills del banco.",
       "history.allSkills": "todas las",
-      "history.noService": "El servicio local no est\xE1 aprobado o no est\xE1 disponible. Activa el permiso \xABEjecutar un servicio local\xBB en Settings \u2192 Extensions.",
+      "history.noService": "El servicio local no est\xE1 aprobado o no est\xE1 disponible. Activa el permiso \xABEjecutar un servicio local\xBB en Configuraci\xF3n \u2192 Extensiones.",
       "history.importFailed": "No se pudo importar el historial: {error}",
       "usage.clearTitle": "\xBFBorrar el historial de uso?",
       "usage.clearBody": "Se eliminar\xE1n los registros locales de uso, incluido el historial importado.\nNo afecta a tus skills ni a su configuraci\xF3n.",
@@ -11579,7 +11661,7 @@ Las skills externas gestionadas no se modifican.`,
       "error.noProjectTitle": "No project open",
       "error.noProjectBody": "Open a project to activate skills.",
       "bank.saved": "Bank path saved.",
-      "bank.missingSkills": "Folder {path}/skills does not exist",
+      "bank.missingSkills": "Folder {path}/skills does not exist. Create it with your skills (packages.json and catalog.json are optional) or choose an existing bank.",
       "error.loadTitle": "Could not load the bank or configuration",
       "history.imported": "History imported: {imported} events from {allowed} bank skills.",
       "history.allSkills": "all",
@@ -13954,8 +14036,8 @@ Managed external skills are not modified.`,
         els.bankPath.focus();
         return;
       }
-      const info = await host.stat(`${next}/skills`);
-      if (info.kind !== "directory") throw new Error(t("bank.missingSkills", { path: next }));
+      const info = await host.stat(`${next}/skills`).catch(() => null);
+      if (!info || info.kind !== "directory") throw new Error(t("bank.missingSkills", { path: next }));
       await host.storage.set("bankPath", next);
       state.bankPath = next;
       showToast(app, t("bank.saved"), "success");
