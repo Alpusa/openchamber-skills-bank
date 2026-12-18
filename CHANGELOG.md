@@ -4,6 +4,13 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.7.1] - 2026-12-18
+
+### Changed
+- Aligned the OpenChamber manifest with the extension authoring skill: `engines.openchamber` is now `>=2.10.2` and `@openchamber/sdk` is pinned to `2.10.2` (`package.json` and `package-lock.json`).
+- Updated EN/ES docs and publishing guide for the pinned SDK/engine requirements.
+- No runtime behavior changes from `0.7.0`.
+
 ## [0.7.0] - 2026-12-18
 
 ### Fixed

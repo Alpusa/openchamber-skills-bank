@@ -13,7 +13,7 @@ OpenChamber instala la extensión desde un repositorio Git o una carpeta local. 
 - `plugin/index.js` (plugin de OpenCode para registrar uso automático).
 - `icon.svg` (glifo transparente del manifiesto).
 
-Requisitos en `package.json`: manifiesto `id: skills-bank`, `apiVersion: 1`, `engines.openchamber: >=2.10.0` (probado en `2.10.2`), capability `files`, patrones de filesystem para las rutas de banco permitidas y el almacén de uso, entrada de servicio local y entrada de plugin de OpenCode. Se requiere OpenCode `>=2.2.3` para `skill.use` policies (probado en `2.6.4`).
+Requisitos en `package.json`: manifiesto `id: skills-bank`, `apiVersion: 1`, `engines.openchamber: >=2.10.2`, `@openchamber/sdk` fijado en `2.10.2`, capability `files`, patrones de filesystem para las rutas de banco permitidas y el almacén de uso, entrada de servicio local y entrada de plugin de OpenCode. Se requiere OpenCode `>=2.2.3` para `skill.use` policies (probado en `2.6.4`).
 
 ## 1. Validación previa al release
 
@@ -39,18 +39,18 @@ bunx openchamber-guest-check .
 2. Actualiza `CHANGELOG.md` y `CHANGELOG.es.md` bajo el mismo encabezado de versión.
 3. Revisa la documentación de usuario en ambos idiomas: `README.md`, `README.es.md`, `docs/en/**`, `docs/es/**`.
 
-Release actual: `0.7.0`.
+Release actual: `0.7.1`.
 
 ## 3. Commit y tag
 
-Los comandos siguientes usan la release actual `v0.7.0` como ejemplo; sustituye `v0.7.0` por la nueva versión.
+Los comandos siguientes usan la release actual `v0.7.1` como ejemplo; sustituye `v0.7.1` por la nueva versión.
 
 ```bash
 git add -A
-git commit -m "release: v0.7.0"
-git tag -a v0.7.0 -m "Skills Bank v0.7.0"
+git commit -m "release: v0.7.1"
+git tag -a v0.7.1 -m "Skills Bank v0.7.1"
 git push origin main
-git push origin v0.7.0
+git push origin v0.7.1
 ```
 
 No crees el tag ni hagas push hasta que pasen todos los checks y se haya revisado el diff.
@@ -58,7 +58,7 @@ No crees el tag ni hagas push hasta que pasen todos los checks y se haya revisad
 ## 4. Release en GitHub
 
 1. El repositorio es público. La visibilidad pública es necesaria para el listado en el directorio y la instalación anónima por URL; los repositorios privados también se pueden instalar por SSH o con la cuenta Git del usuario.
-2. Crea una GitHub Release para el tag (release actual: `v0.7.0`).
+2. Crea una GitHub Release para el tag (release actual: `v0.7.1`).
 3. Resume las novedades (bilingüe si es posible) y enlaza `README.md` / `README.es.md` y `CHANGELOG.md` / `CHANGELOG.es.md`.
 4. No hace falta adjuntar artefactos de build: OpenChamber lee el repositorio directamente.
 5. Listado en el directorio (opcional): escribe a `feedback@openchamber.dev` con asunto `OpenChamber extension for the directory` y los campos `Extension name`, `Repository URL`, `Category` (para esta extensión: `Agent setup`) y `What it does`.

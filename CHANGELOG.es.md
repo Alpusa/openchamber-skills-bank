@@ -4,6 +4,13 @@
 
 Todos los cambios relevantes del proyecto se documentan aquí. El formato sigue [Keep a Changelog](https://keepachangelog.com/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.7.1] - 2026-12-18
+
+### Cambiado
+- Manifiesto de OpenChamber alineado con la skill de autoría de extensiones: `engines.openchamber` ahora es `>=2.10.2` y `@openchamber/sdk` queda fijado en `2.10.2` (`package.json` y `package-lock.json`).
+- Documentación EN/ES y guía de publicación actualizadas con los requisitos de SDK/engine fijados.
+- Sin cambios de comportamiento en runtime respecto a `0.7.0`.
+
 ## [0.7.0] - 2026-12-18
 
 ### Corregido

@@ -1,6 +1,6 @@
 {
   "name": "openchamber-skills-bank",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Personal skills bank dashboard for OpenChamber: per-project activation, project skill discovery and usage analytics using native OpenCode V2 skills and permissions. / Panel de banco personal de skills para OpenChamber.",
   "license": "MIT",
   "author": "Alejandro Pulido",
@@ -32,7 +32,7 @@
   "openchamber": {
     "apiVersion": 1,
     "engines": {
-      "openchamber": ">=2.10.0"
+      "openchamber": ">=2.10.2"
     },
     "id": "skills-bank",
     "name": "Skills Bank",
@@ -59,7 +59,7 @@
     }
   },
   "dependencies": {
-    "@openchamber/sdk": "^2.10.2",
+    "@openchamber/sdk": "2.10.2",
     "jsonc-parser": "^3.3.1",
     "yaml": "^2.8.1"
   },
