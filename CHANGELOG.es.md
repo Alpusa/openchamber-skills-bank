@@ -4,6 +4,11 @@
 
 Todos los cambios relevantes del proyecto se documentan aquí. El formato sigue [Keep a Changelog](https://keepachangelog.com/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.8.1] - 2026-12-22
+
+### Corregido
+- Los paquetes que ya estaban totalmente activos antes de existir el seguimiento de paquetes aplicados ahora también muestran **Quitar paquete**. Sin una base guardada, la eliminación desactiva solo las skills del paquete y conserva las skills que están activas fuera de ese paquete.
+
 ## [0.8.0] - 2026-12-22
 
 ### Añadido

@@ -12914,6 +12914,7 @@ Managed external skills are not modified.`,
     const isComplete = coverage.total > 0 && coverage.active === coverage.total;
     const isApplied = Boolean(state2.appliedPackages && state2.appliedPackages[name]);
     const isEmpty2 = coverage.total === 0;
+    const canRemove = !isEmpty2 && (isApplied || isComplete);
     const card = document.createElement("article");
     card.className = `pkg-card${isComplete ? " is-complete" : coverage.active > 0 ? " is-partial" : ""}${isEmpty2 ? " is-empty" : ""}`;
     card.dataset.package = name;
@@ -12976,7 +12977,7 @@ Managed external skills are not modified.`,
     addBtn.disabled = state2.saving || !state2.directory || coverage.total === 0 || isComplete;
     addBtn.addEventListener("click", () => app2.actions.applyPackage(name, "add"));
     actions2.append(replaceBtn, addBtn);
-    if (isApplied) {
+    if (canRemove) {
       const removeBtn = document.createElement("button");
       removeBtn.type = "button";
       removeBtn.className = "btn danger-ghost";
@@ -14379,13 +14380,26 @@ Managed external skills are not modified.`,
   }
   async function removePackage(name) {
     if (state.saving) return;
-    const record = state.appliedPackages?.[name];
-    if (!record) return;
+    const pkg = state.packages[name];
+    if (!pkg || !Array.isArray(pkg.skills)) return;
+    const validIds = new Set(state.skills.map((s) => s.id));
+    const packageIds = pkg.skills.filter((id) => typeof id === "string" && validIds.has(id));
+    if (!packageIds.length) return;
+    const bankIds = state.skills.map((s) => s.id);
+    let appliedPackages = state.appliedPackages || {};
+    if (!appliedPackages[name]) {
+      const packageSet = new Set(packageIds);
+      const beforeActive = bankIds.filter((id) => state.active.has(id) && !packageSet.has(id));
+      appliedPackages = {
+        ...appliedPackages,
+        [name]: { mode: "add", ids: packageIds, beforeActive, appliedAt: "" }
+      };
+    }
     const plan = planRemovePackage({
       name,
-      appliedPackages: state.appliedPackages,
+      appliedPackages,
       activeIds: state.active,
-      bankIds: state.skills.map((s) => s.id)
+      bankIds
     });
     const deactivatedLabel = plan.deactivated.length ? plan.deactivated.join(", ") : t("pkg.noneItems");
     const preservedLabel = plan.preserved.length ? plan.preserved.join(", ") : t("pkg.noneItems");

@@ -8,6 +8,7 @@ function buildPackageCard(app, name) {
   const isComplete = coverage.total > 0 && coverage.active === coverage.total;
   const isApplied = Boolean(state.appliedPackages && state.appliedPackages[name]);
   const isEmpty = coverage.total === 0;
+  const canRemove = !isEmpty && (isApplied || isComplete);
   const card = document.createElement("article");
   card.className = `pkg-card${isComplete ? " is-complete" : coverage.active > 0 ? " is-partial" : ""}${isEmpty ? " is-empty" : ""}`;
   card.dataset.package = name;
@@ -78,7 +79,7 @@ function buildPackageCard(app, name) {
   addBtn.disabled = state.saving || !state.directory || coverage.total === 0 || isComplete;
   addBtn.addEventListener("click", () => app.actions.applyPackage(name, "add"));
   actions.append(replaceBtn, addBtn);
-  if (isApplied) {
+  if (canRemove) {
     const removeBtn = document.createElement("button");
     removeBtn.type = "button";
     removeBtn.className = "btn danger-ghost";

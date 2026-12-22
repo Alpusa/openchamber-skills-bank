@@ -536,13 +536,27 @@ async function applyPackage(name, mode) {
 
 async function removePackage(name) {
   if (state.saving) return;
-  const record = state.appliedPackages?.[name];
-  if (!record) return;
+  const pkg = state.packages[name];
+  if (!pkg || !Array.isArray(pkg.skills)) return;
+  const validIds = new Set(state.skills.map((s) => s.id));
+  const packageIds = pkg.skills.filter((id) => typeof id === "string" && validIds.has(id));
+  if (!packageIds.length) return;
+  const bankIds = state.skills.map((s) => s.id);
+  let appliedPackages = state.appliedPackages || {};
+  if (!appliedPackages[name]) {
+    // Paquetes activos antes de existir el seguimiento: se conserva lo activo fuera del paquete.
+    const packageSet = new Set(packageIds);
+    const beforeActive = bankIds.filter((id) => state.active.has(id) && !packageSet.has(id));
+    appliedPackages = {
+      ...appliedPackages,
+      [name]: { mode: "add", ids: packageIds, beforeActive, appliedAt: "" },
+    };
+  }
   const plan = planRemovePackage({
     name,
-    appliedPackages: state.appliedPackages,
+    appliedPackages,
     activeIds: state.active,
-    bankIds: state.skills.map((s) => s.id),
+    bankIds,
   });
   const deactivatedLabel = plan.deactivated.length ? plan.deactivated.join(", ") : t("pkg.noneItems");
   const preservedLabel = plan.preserved.length ? plan.preserved.join(", ") : t("pkg.noneItems");

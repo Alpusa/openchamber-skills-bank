@@ -4,6 +4,11 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.8.1] - 2026-12-22
+
+### Fixed
+- Packages that were already fully active before applied-package tracking existed now also show **Remove package**. Without a stored baseline, removal deactivates only the package skills and preserves skills that are currently active outside that package.
+
 ## [0.8.0] - 2026-12-22
 
 ### Added
