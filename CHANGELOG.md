@@ -4,6 +4,15 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.9.0] - 2026-12-22
+
+### Changed
+- Redesigned package cards for better readability and interaction: applied/complete packages are listed first, cards show package description, active/total count, colored progress bar and applied state.
+- Added expandable **View skills (N)** list per package with active/inactive indicator dots and full skill IDs.
+- Reorganized package actions into a two-column grid: **Replace** and **Add** for available packages, and a full-width **Remove package** button only when the package is applied or complete.
+- Unavailable actions are hidden instead of rendered disabled: applied/complete packages show only **Remove package**, pending packages show **Replace/Add**, and cards without an open project or valid skills show no action buttons.
+- Slightly wider packages sidebar in expanded layout and responsive button wrapping.
+
 ## [0.8.1] - 2026-12-22
 
 ### Fixed

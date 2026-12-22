@@ -11370,6 +11370,7 @@ Las skills externas gestionadas no se modifican.`,
       "pkg.replace.confirm": "Reemplazar",
       "pkg.applied": "Paquete \xAB{name}\xBB aplicado.",
       "pkg.added": "Paquete \xAB{name}\xBB sumado.",
+      "pkg.viewSkills": "Ver skills ({count})",
       "pkg.remove": "Quitar paquete",
       "pkg.removeHint": "Desvincula las skills a\xF1adidas por este paquete y conserva las que ya estaban activas antes de aplicarlo.",
       "pkg.remove.title": "\xBFQuitar el paquete \xAB{name}\xBB?",
@@ -11814,6 +11815,7 @@ Managed external skills are not modified.`,
       "pkg.replace.confirm": "Replace",
       "pkg.applied": "Package \u201C{name}\u201D applied.",
       "pkg.added": "Package \u201C{name}\u201D added.",
+      "pkg.viewSkills": "View skills ({count})",
       "pkg.remove": "Remove package",
       "pkg.removeHint": "Unlinks the skills added by this package while keeping those already active before applying it.",
       "pkg.remove.title": "Remove package \u201C{name}\u201D?",
@@ -12914,9 +12916,10 @@ Managed external skills are not modified.`,
     const isComplete = coverage.total > 0 && coverage.active === coverage.total;
     const isApplied = Boolean(state2.appliedPackages && state2.appliedPackages[name]);
     const isEmpty2 = coverage.total === 0;
-    const canRemove = !isEmpty2 && (isApplied || isComplete);
+    const canApply = Boolean(state2.directory) && !isEmpty2 && !isComplete;
+    const canRemove = Boolean(state2.directory) && !isEmpty2 && (isApplied || isComplete);
     const card = document.createElement("article");
-    card.className = `pkg-card${isComplete ? " is-complete" : coverage.active > 0 ? " is-partial" : ""}${isEmpty2 ? " is-empty" : ""}`;
+    card.className = `pkg-card${isComplete || isApplied ? " is-complete" : coverage.active > 0 ? " is-partial" : ""}${isEmpty2 ? " is-empty" : ""}`;
     card.dataset.package = name;
     if (state2.saving) card.setAttribute("aria-busy", "true");
     const top = document.createElement("div");
@@ -12927,7 +12930,7 @@ Managed external skills are not modified.`,
     pkgName.title = name;
     const right = document.createElement("div");
     right.className = "skill-top";
-    if (isComplete || isApplied) {
+    if (isApplied || isComplete) {
       const done = document.createElement("span");
       done.className = "status-pill ok";
       done.textContent = t("pkg.appliedStatus");
@@ -12958,42 +12961,81 @@ Managed external skills are not modified.`,
     fill.style.width = `${coverage.total ? Math.round(coverage.active / coverage.total * 100) : 0}%`;
     bar.appendChild(fill);
     card.appendChild(bar);
-    const actions2 = document.createElement("div");
-    actions2.className = "pkg-actions";
-    const replaceBtn = document.createElement("button");
-    replaceBtn.type = "button";
-    replaceBtn.className = "btn primary";
-    replaceBtn.textContent = t("pkg.replace");
-    replaceBtn.title = isComplete ? t("pkg.replaceTitle") : isEmpty2 ? t("pkg.replaceUnavailable") : t("pkg.replaceHint");
-    replaceBtn.dataset.focusKey = `pkg-replace:${name}`;
-    replaceBtn.disabled = state2.saving || !state2.directory || coverage.total === 0 || isComplete;
-    replaceBtn.addEventListener("click", () => app2.actions.applyPackage(name, "replace"));
-    const addBtn = document.createElement("button");
-    addBtn.type = "button";
-    addBtn.className = "btn";
-    addBtn.textContent = t("pkg.add");
-    addBtn.title = isComplete ? t("pkg.replaceTitle") : t("pkg.addHint");
-    addBtn.dataset.focusKey = `pkg-add:${name}`;
-    addBtn.disabled = state2.saving || !state2.directory || coverage.total === 0 || isComplete;
-    addBtn.addEventListener("click", () => app2.actions.applyPackage(name, "add"));
-    actions2.append(replaceBtn, addBtn);
-    if (canRemove) {
-      const removeBtn = document.createElement("button");
-      removeBtn.type = "button";
-      removeBtn.className = "btn danger-ghost";
-      removeBtn.textContent = t("pkg.remove");
-      removeBtn.title = t("pkg.removeHint");
-      removeBtn.dataset.focusKey = `pkg-remove:${name}`;
-      removeBtn.disabled = state2.saving || !state2.directory;
-      removeBtn.addEventListener("click", () => app2.actions.removePackage(name));
-      actions2.appendChild(removeBtn);
+    if (coverage.total > 0) {
+      const details = document.createElement("details");
+      details.className = "pkg-skills";
+      const summary = document.createElement("summary");
+      summary.textContent = t("pkg.viewSkills", { count: coverage.total });
+      const list = document.createElement("ul");
+      list.className = "pkg-skill-list";
+      for (const id of coverage.ids) {
+        const active2 = state2.active.has(id);
+        const item = document.createElement("li");
+        item.className = `pkg-skill-item${active2 ? " on" : " off"}`;
+        const dot = document.createElement("i");
+        dot.className = `pkg-skill-dot${active2 ? " on" : ""}`;
+        dot.setAttribute("aria-hidden", "true");
+        const code = document.createElement("span");
+        code.className = "pkg-skill-id";
+        code.textContent = id;
+        code.title = `${id} \xB7 ${active2 ? t("common.active") : t("common.inactive")}`;
+        item.append(dot, code);
+        list.appendChild(item);
+      }
+      details.append(summary, list);
+      card.appendChild(details);
     }
-    card.appendChild(actions2);
+    if (canApply || canRemove) {
+      const actions2 = document.createElement("div");
+      actions2.className = "pkg-actions";
+      if (canApply) {
+        const replaceBtn = document.createElement("button");
+        replaceBtn.type = "button";
+        replaceBtn.className = "btn primary";
+        replaceBtn.textContent = t("pkg.replace");
+        replaceBtn.title = t("pkg.replaceHint");
+        replaceBtn.dataset.focusKey = `pkg-replace:${name}`;
+        replaceBtn.disabled = state2.saving;
+        replaceBtn.addEventListener("click", () => app2.actions.applyPackage(name, "replace"));
+        const addBtn = document.createElement("button");
+        addBtn.type = "button";
+        addBtn.className = "btn";
+        addBtn.textContent = t("pkg.add");
+        addBtn.title = t("pkg.addHint");
+        addBtn.dataset.focusKey = `pkg-add:${name}`;
+        addBtn.disabled = state2.saving;
+        addBtn.addEventListener("click", () => app2.actions.applyPackage(name, "add"));
+        actions2.append(replaceBtn, addBtn);
+      }
+      if (canRemove) {
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button";
+        removeBtn.className = "btn danger-ghost";
+        removeBtn.textContent = t("pkg.remove");
+        removeBtn.title = t("pkg.removeHint");
+        removeBtn.dataset.focusKey = `pkg-remove:${name}`;
+        removeBtn.disabled = state2.saving;
+        removeBtn.addEventListener("click", () => app2.actions.removePackage(name));
+        actions2.appendChild(removeBtn);
+      }
+      card.appendChild(actions2);
+    }
     return card;
+  }
+  function packageIsActive(state2, name) {
+    if (state2.appliedPackages && state2.appliedPackages[name]) return true;
+    const pkg = state2.packages[name];
+    if (!pkg || !Array.isArray(pkg.skills)) return false;
+    const valid = new Set(state2.skills.map((skill) => skill.id));
+    const ids = pkg.skills.filter((id) => typeof id === "string" && valid.has(id));
+    return ids.length > 0 && ids.every((id) => state2.active.has(id));
   }
   function renderPackages(app2) {
     const { state: state2, els: els2 } = app2;
-    const names = Object.keys(state2.packages).sort((a, b) => a.localeCompare(b));
+    const names = Object.keys(state2.packages).sort((a, b) => {
+      const activeDiff = Number(packageIsActive(state2, b)) - Number(packageIsActive(state2, a));
+      return activeDiff || a.localeCompare(b);
+    });
     els2.packages.innerHTML = "";
     els2.packagesCompact.innerHTML = "";
     els2.packageCount.textContent = names.length ? `(${names.length})` : "";

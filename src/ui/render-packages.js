@@ -8,9 +8,10 @@ function buildPackageCard(app, name) {
   const isComplete = coverage.total > 0 && coverage.active === coverage.total;
   const isApplied = Boolean(state.appliedPackages && state.appliedPackages[name]);
   const isEmpty = coverage.total === 0;
-  const canRemove = !isEmpty && (isApplied || isComplete);
+  const canApply = Boolean(state.directory) && !isEmpty && !isComplete;
+  const canRemove = Boolean(state.directory) && !isEmpty && (isApplied || isComplete);
   const card = document.createElement("article");
-  card.className = `pkg-card${isComplete ? " is-complete" : coverage.active > 0 ? " is-partial" : ""}${isEmpty ? " is-empty" : ""}`;
+  card.className = `pkg-card${isComplete || isApplied ? " is-complete" : coverage.active > 0 ? " is-partial" : ""}${isEmpty ? " is-empty" : ""}`;
   card.dataset.package = name;
   if (state.saving) card.setAttribute("aria-busy", "true");
 
@@ -22,7 +23,7 @@ function buildPackageCard(app, name) {
   pkgName.title = name;
   const right = document.createElement("div");
   right.className = "skill-top";
-  if (isComplete || isApplied) {
+  if (isApplied || isComplete) {
     const done = document.createElement("span");
     done.className = "status-pill ok";
     done.textContent = t("pkg.appliedStatus");
@@ -56,47 +57,84 @@ function buildPackageCard(app, name) {
   bar.appendChild(fill);
   card.appendChild(bar);
 
-  const actions = document.createElement("div");
-  actions.className = "pkg-actions";
-  const replaceBtn = document.createElement("button");
-  replaceBtn.type = "button";
-  replaceBtn.className = "btn primary";
-  replaceBtn.textContent = t("pkg.replace");
-  replaceBtn.title = isComplete
-    ? t("pkg.replaceTitle")
-    : isEmpty
-      ? t("pkg.replaceUnavailable")
-      : t("pkg.replaceHint");
-  replaceBtn.dataset.focusKey = `pkg-replace:${name}`;
-  replaceBtn.disabled = state.saving || !state.directory || coverage.total === 0 || isComplete;
-  replaceBtn.addEventListener("click", () => app.actions.applyPackage(name, "replace"));
-  const addBtn = document.createElement("button");
-  addBtn.type = "button";
-  addBtn.className = "btn";
-  addBtn.textContent = t("pkg.add");
-  addBtn.title = isComplete ? t("pkg.replaceTitle") : t("pkg.addHint");
-  addBtn.dataset.focusKey = `pkg-add:${name}`;
-  addBtn.disabled = state.saving || !state.directory || coverage.total === 0 || isComplete;
-  addBtn.addEventListener("click", () => app.actions.applyPackage(name, "add"));
-  actions.append(replaceBtn, addBtn);
-  if (canRemove) {
-    const removeBtn = document.createElement("button");
-    removeBtn.type = "button";
-    removeBtn.className = "btn danger-ghost";
-    removeBtn.textContent = t("pkg.remove");
-    removeBtn.title = t("pkg.removeHint");
-    removeBtn.dataset.focusKey = `pkg-remove:${name}`;
-    removeBtn.disabled = state.saving || !state.directory;
-    removeBtn.addEventListener("click", () => app.actions.removePackage(name));
-    actions.appendChild(removeBtn);
+  if (coverage.total > 0) {
+    const details = document.createElement("details");
+    details.className = "pkg-skills";
+    const summary = document.createElement("summary");
+    summary.textContent = t("pkg.viewSkills", { count: coverage.total });
+    const list = document.createElement("ul");
+    list.className = "pkg-skill-list";
+    for (const id of coverage.ids) {
+      const active = state.active.has(id);
+      const item = document.createElement("li");
+      item.className = `pkg-skill-item${active ? " on" : " off"}`;
+      const dot = document.createElement("i");
+      dot.className = `pkg-skill-dot${active ? " on" : ""}`;
+      dot.setAttribute("aria-hidden", "true");
+      const code = document.createElement("span");
+      code.className = "pkg-skill-id";
+      code.textContent = id;
+      code.title = `${id} · ${active ? t("common.active") : t("common.inactive")}`;
+      item.append(dot, code);
+      list.appendChild(item);
+    }
+    details.append(summary, list);
+    card.appendChild(details);
   }
-  card.appendChild(actions);
+
+  if (canApply || canRemove) {
+    const actions = document.createElement("div");
+    actions.className = "pkg-actions";
+    if (canApply) {
+      const replaceBtn = document.createElement("button");
+      replaceBtn.type = "button";
+      replaceBtn.className = "btn primary";
+      replaceBtn.textContent = t("pkg.replace");
+      replaceBtn.title = t("pkg.replaceHint");
+      replaceBtn.dataset.focusKey = `pkg-replace:${name}`;
+      replaceBtn.disabled = state.saving;
+      replaceBtn.addEventListener("click", () => app.actions.applyPackage(name, "replace"));
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "btn";
+      addBtn.textContent = t("pkg.add");
+      addBtn.title = t("pkg.addHint");
+      addBtn.dataset.focusKey = `pkg-add:${name}`;
+      addBtn.disabled = state.saving;
+      addBtn.addEventListener("click", () => app.actions.applyPackage(name, "add"));
+      actions.append(replaceBtn, addBtn);
+    }
+    if (canRemove) {
+      const removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.className = "btn danger-ghost";
+      removeBtn.textContent = t("pkg.remove");
+      removeBtn.title = t("pkg.removeHint");
+      removeBtn.dataset.focusKey = `pkg-remove:${name}`;
+      removeBtn.disabled = state.saving;
+      removeBtn.addEventListener("click", () => app.actions.removePackage(name));
+      actions.appendChild(removeBtn);
+    }
+    card.appendChild(actions);
+  }
   return card;
+}
+
+function packageIsActive(state, name) {
+  if (state.appliedPackages && state.appliedPackages[name]) return true;
+  const pkg = state.packages[name];
+  if (!pkg || !Array.isArray(pkg.skills)) return false;
+  const valid = new Set(state.skills.map((skill) => skill.id));
+  const ids = pkg.skills.filter((id) => typeof id === "string" && valid.has(id));
+  return ids.length > 0 && ids.every((id) => state.active.has(id));
 }
 
 export function renderPackages(app) {
   const { state, els } = app;
-  const names = Object.keys(state.packages).sort((a, b) => a.localeCompare(b));
+  const names = Object.keys(state.packages).sort((a, b) => {
+    const activeDiff = Number(packageIsActive(state, b)) - Number(packageIsActive(state, a));
+    return activeDiff || a.localeCompare(b);
+  });
   els.packages.innerHTML = "";
   els.packagesCompact.innerHTML = "";
   els.packageCount.textContent = names.length ? `(${names.length})` : "";

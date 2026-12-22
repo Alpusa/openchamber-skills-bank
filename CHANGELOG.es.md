@@ -4,6 +4,15 @@
 
 Todos los cambios relevantes del proyecto se documentan aquí. El formato sigue [Keep a Changelog](https://keepachangelog.com/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.9.0] - 2026-12-22
+
+### Cambiado
+- Tarjetas de paquete rediseñadas para mejorar lectura e interacción: los paquetes aplicados/completos aparecen primero y muestran descripción, contador activas/total, barra de progreso coloreada y estado aplicado.
+- Añadida lista desplegable **Ver skills (N)** por paquete con puntos indicadores activo/inactivo e IDs completos de las skills.
+- Acciones de paquete reorganizadas en una cuadrícula de dos columnas: **Reemplazar** y **Añadir** para paquetes disponibles, y **Quitar paquete** a ancho completo solo cuando el paquete está aplicado o completo.
+- Las acciones no disponibles se ocultan en lugar de mostrarse deshabilitadas: los paquetes aplicados/completos muestran solo **Quitar paquete**, los pendientes muestran **Reemplazar/Añadir**, y las tarjetas sin proyecto abierto o sin skills válidas no muestran acciones.
+- Sidebar de paquetes ligeramente más ancha en layout expandido y botones con ajuste responsive.
+
 ## [0.8.1] - 2026-12-22
 
 ### Corregido
