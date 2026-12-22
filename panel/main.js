@@ -4370,6 +4370,96 @@ ${GUEST_UI_LOOK_CSS}`;
     };
   }
 
+  // src/domain/packages.js
+  function uniqueIds(value) {
+    if (!Array.isArray(value)) return [];
+    return [...new Set(value.filter((id) => typeof id === "string" && id))];
+  }
+  function normalizePackageRecords(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    const normalized = {};
+    for (const [name, record] of Object.entries(raw)) {
+      if (!record || typeof record !== "object" || Array.isArray(record)) continue;
+      const ids = uniqueIds(record.ids);
+      if (!ids.length) continue;
+      normalized[name] = {
+        mode: record.mode === "replace" ? "replace" : "add",
+        ids,
+        beforeActive: uniqueIds(record.beforeActive),
+        appliedAt: typeof record.appliedAt === "string" ? record.appliedAt : ""
+      };
+    }
+    return normalized;
+  }
+  function planApplyPackage({ appliedPackages = {}, name, mode, ids, bankIds, activeIds, now = "" }) {
+    const bankSet = new Set(bankIds.filter((id) => typeof id === "string" && id));
+    const packageIds = uniqueIds(ids).filter((id) => bankSet.has(id));
+    const active2 = new Set([...activeIds].filter((id) => typeof id === "string" && id));
+    const beforeBankActive = [...active2].filter((id) => bankSet.has(id));
+    const previousRecord = appliedPackages && typeof appliedPackages === "object" ? appliedPackages[name] : null;
+    const beforeActive = previousRecord ? uniqueIds(previousRecord.beforeActive) : beforeBankActive;
+    const nextActive = new Set(active2);
+    if (mode === "replace") {
+      for (const id of bankSet) nextActive.delete(id);
+      for (const id of packageIds) nextActive.add(id);
+    } else {
+      for (const id of packageIds) nextActive.add(id);
+    }
+    const nextApplied = {
+      ...appliedPackages && typeof appliedPackages === "object" ? appliedPackages : {},
+      [name]: {
+        mode: mode === "replace" ? "replace" : "add",
+        ids: packageIds,
+        beforeActive,
+        appliedAt: now
+      }
+    };
+    return { nextActive, nextApplied, record: nextApplied[name] };
+  }
+  function planRemovePackage({ name, appliedPackages = {}, activeIds, bankIds }) {
+    const records = appliedPackages && typeof appliedPackages === "object" ? appliedPackages : {};
+    const record = records[name];
+    if (!record) {
+      return {
+        nextActive: new Set(activeIds),
+        nextApplied: { ...records },
+        deactivated: [],
+        restored: [],
+        preserved: []
+      };
+    }
+    const bankSet = new Set(bankIds.filter((id) => typeof id === "string" && id));
+    const active2 = new Set([...activeIds].filter((id) => typeof id === "string" && id));
+    const otherIds = /* @__PURE__ */ new Set();
+    for (const [otherName, otherRecord] of Object.entries(records)) {
+      if (otherName === name || !otherRecord || typeof otherRecord !== "object") continue;
+      for (const id of uniqueIds(otherRecord.ids)) otherIds.add(id);
+    }
+    const deactivated = [];
+    const restored = [];
+    if (record.mode === "replace") {
+      for (const id of uniqueIds(record.ids)) {
+        if (!bankSet.has(id) || otherIds.has(id)) continue;
+        if (active2.delete(id)) deactivated.push(id);
+      }
+      for (const id of uniqueIds(record.beforeActive)) {
+        if (!bankSet.has(id) || active2.has(id)) continue;
+        active2.add(id);
+        restored.push(id);
+      }
+    } else {
+      const before = new Set(uniqueIds(record.beforeActive));
+      for (const id of uniqueIds(record.ids)) {
+        if (!bankSet.has(id) || before.has(id) || otherIds.has(id)) continue;
+        if (active2.delete(id)) deactivated.push(id);
+      }
+    }
+    const nextApplied = { ...records };
+    delete nextApplied[name];
+    const preserved = uniqueIds(record.beforeActive).filter((id) => active2.has(id));
+    return { nextActive: active2, nextApplied, deactivated, restored, preserved };
+  }
+
   // src/application/project-service.js
   function hashString(value) {
     let hash = 2166136261;
@@ -4381,6 +4471,9 @@ ${GUEST_UI_LOOK_CSS}`;
   }
   function consentKey(directory) {
     return `consent:${hashString(normalizeProjectPath(directory))}`;
+  }
+  function packageStateKey(directory) {
+    return `packageState:${hashString(normalizeProjectPath(directory))}`;
   }
   async function findConfigPath(host2) {
     for (const p of [".opencode/opencode.jsonc", ".opencode/opencode.json"]) {
@@ -4440,6 +4533,22 @@ ${GUEST_UI_LOOK_CSS}`;
     if (!directory) return;
     try {
       await host2.storage.set(consentKey(directory), [...ids]);
+    } catch {
+    }
+  }
+  async function loadPackageState(host2, directory) {
+    if (!directory) return {};
+    try {
+      const saved = await host2.storage.get(packageStateKey(directory));
+      return normalizePackageRecords(saved);
+    } catch {
+    }
+    return {};
+  }
+  async function savePackageState(host2, directory, appliedPackages) {
+    if (!directory) return;
+    try {
+      await host2.storage.set(packageStateKey(directory), normalizePackageRecords(appliedPackages));
     } catch {
     }
   }
@@ -11194,7 +11303,7 @@ ${description}`),
       "tabs.project": "Proyecto",
       "tabs.usage": "Uso",
       "packages.title": "Paquetes",
-      "packages.hint": "Reemplazar cambia las skills del banco activas \xB7 A\xF1adir suma sin quitar.",
+      "packages.hint": "Reemplazar cambia las skills del banco activas \xB7 A\xF1adir suma sin quitar \xB7 Quitar desvincula solo lo a\xF1adido por el paquete.",
       "list.aria": "Lista de skills",
       "list.ariaBank": "Skills del banco",
       "undo.title": "Restaura la activaci\xF3n y gesti\xF3n anteriores",
@@ -11261,6 +11370,13 @@ Las skills externas gestionadas no se modifican.`,
       "pkg.replace.confirm": "Reemplazar",
       "pkg.applied": "Paquete \xAB{name}\xBB aplicado.",
       "pkg.added": "Paquete \xAB{name}\xBB sumado.",
+      "pkg.remove": "Quitar paquete",
+      "pkg.removeHint": "Desvincula las skills a\xF1adidas por este paquete y conserva las que ya estaban activas antes de aplicarlo.",
+      "pkg.remove.title": "\xBFQuitar el paquete \xAB{name}\xBB?",
+      "pkg.remove.body": "Se desactivar\xE1n las skills vinculadas a este paquete que no estaban activas antes: {deactivated}.\nSe conservar\xE1n las skills que ya ten\xEDas antes de aplicar el paquete: {preserved}.",
+      "pkg.remove.confirm": "Quitar paquete",
+      "pkg.removed": "Paquete \xAB{name}\xBB quitado.",
+      "pkg.noneItems": "ninguna",
       "external.permitToast": "Gesti\xF3n permitida para \xAB{id}\xBB. Queda inactiva (0 tokens); act\xEDvala con el switch.",
       "external.revoke.title": "\xBFDejar de gestionar \xAB{id}\xBB?",
       "external.revoke.body": "Se quitar\xE1n sus reglas allow/deny y dejar\xE1 de estar activa desde Skills Bank. La skill volver\xE1 a quedar disponible por defecto fuera del control del banco.\nNo se borra ning\xFAn archivo de la skill.",
@@ -11631,7 +11747,7 @@ Las skills externas gestionadas no se modifican.`,
       "tabs.project": "Project",
       "tabs.usage": "Usage",
       "packages.title": "Packages",
-      "packages.hint": "Replace swaps the active bank skills \xB7 Add includes them without removing any.",
+      "packages.hint": "Replace swaps the active bank skills \xB7 Add includes them without removing any \xB7 Remove unlinks only what the package added.",
       "list.aria": "Skills list",
       "list.ariaBank": "Bank skills",
       "undo.title": "Restores the previous activation and management state",
@@ -11698,6 +11814,13 @@ Managed external skills are not modified.`,
       "pkg.replace.confirm": "Replace",
       "pkg.applied": "Package \u201C{name}\u201D applied.",
       "pkg.added": "Package \u201C{name}\u201D added.",
+      "pkg.remove": "Remove package",
+      "pkg.removeHint": "Unlinks the skills added by this package while keeping those already active before applying it.",
+      "pkg.remove.title": "Remove package \u201C{name}\u201D?",
+      "pkg.remove.body": "Skills linked to this package that were not active before will be deactivated: {deactivated}.\nSkills that were already active before applying the package will be preserved: {preserved}.",
+      "pkg.remove.confirm": "Remove package",
+      "pkg.removed": "Package \u201C{name}\u201D removed.",
+      "pkg.noneItems": "none",
       "external.permitToast": "Management allowed for \u201C{id}\u201D. It stays inactive (0 tokens); turn it on with its switch.",
       "external.revoke.title": "Stop managing \u201C{id}\u201D?",
       "external.revoke.body": "Its allow/deny rules will be removed and it will no longer be active from Skills Bank. The skill will be available by default again, outside the bank's control.\nNo skill files are deleted.",
@@ -12789,6 +12912,7 @@ Managed external skills are not modified.`,
     const pkg = state2.packages[name];
     const coverage = packageCoverage(state2, name);
     const isComplete = coverage.total > 0 && coverage.active === coverage.total;
+    const isApplied = Boolean(state2.appliedPackages && state2.appliedPackages[name]);
     const isEmpty2 = coverage.total === 0;
     const card = document.createElement("article");
     card.className = `pkg-card${isComplete ? " is-complete" : coverage.active > 0 ? " is-partial" : ""}${isEmpty2 ? " is-empty" : ""}`;
@@ -12802,7 +12926,7 @@ Managed external skills are not modified.`,
     pkgName.title = name;
     const right = document.createElement("div");
     right.className = "skill-top";
-    if (isComplete) {
+    if (isComplete || isApplied) {
       const done = document.createElement("span");
       done.className = "status-pill ok";
       done.textContent = t("pkg.appliedStatus");
@@ -12852,6 +12976,17 @@ Managed external skills are not modified.`,
     addBtn.disabled = state2.saving || !state2.directory || coverage.total === 0 || isComplete;
     addBtn.addEventListener("click", () => app2.actions.applyPackage(name, "add"));
     actions2.append(replaceBtn, addBtn);
+    if (isApplied) {
+      const removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.className = "btn danger-ghost";
+      removeBtn.textContent = t("pkg.remove");
+      removeBtn.title = t("pkg.removeHint");
+      removeBtn.dataset.focusKey = `pkg-remove:${name}`;
+      removeBtn.disabled = state2.saving || !state2.directory;
+      removeBtn.addEventListener("click", () => app2.actions.removePackage(name));
+      actions2.appendChild(removeBtn);
+    }
     card.appendChild(actions2);
     return card;
   }
@@ -13816,6 +13951,7 @@ Managed external skills are not modified.`,
     detailOpen: false,
     skills: [],
     packages: {},
+    appliedPackages: {},
     active: /* @__PURE__ */ new Set(),
     managedExternal: /* @__PURE__ */ new Set(),
     discovered: { external: [], matched: [], unreadable: [] },
@@ -13973,6 +14109,7 @@ Managed external skills are not modified.`,
         state.configText = projectConfig.text;
         state.config = projectConfig.config;
         state.managedExternal = await loadConsent(host, state.directory);
+        state.appliedPackages = await loadPackageState(host, state.directory);
         try {
           state.discovered = await discoverProjectSkills(host, {
             config: projectConfig.config,
@@ -13996,6 +14133,7 @@ Managed external skills are not modified.`,
       } else {
         state.active = /* @__PURE__ */ new Set();
         state.managedExternal = /* @__PURE__ */ new Set();
+        state.appliedPackages = {};
         state.discovered = { external: [], matched: [], unreadable: [] };
         state.configPath = ".opencode/opencode.json";
         state.configText = "";
@@ -14065,6 +14203,9 @@ Managed external skills are not modified.`,
     state.errorRetry = null;
     const previous = new Set(state.active);
     const previousManaged = new Set(state.managedExternal);
+    const previousApplied = state.appliedPackages;
+    const hasAppliedChange = Object.prototype.hasOwnProperty.call(options, "appliedPackages");
+    if (hasAppliedChange) state.appliedPackages = options.appliedPackages;
     const managed = options.managedOverride || state.managedExternal;
     renderAll(app);
     try {
@@ -14080,7 +14221,13 @@ Managed external skills are not modified.`,
         state.managedExternal = new Set(managed);
         await saveConsent(host, state.directory, state.managedExternal);
       }
-      state.undo = options.clearUndo ? null : { active: previous, managed: previousManaged, selectedId: state.selectedId };
+      if (hasAppliedChange) await savePackageState(host, state.directory, state.appliedPackages);
+      state.undo = options.clearUndo ? null : {
+        active: previous,
+        managed: previousManaged,
+        appliedPackages: previousApplied,
+        selectedId: state.selectedId
+      };
       const count = activeEntries(state).length;
       if (!options.silent) {
         showToast(
@@ -14105,6 +14252,7 @@ Managed external skills are not modified.`,
     } catch (error) {
       state.active = previous;
       state.managedExternal = previousManaged;
+      state.appliedPackages = previousApplied;
       setError(app, errorText2(error), {
         title: t("error.saveConfig")
       });
@@ -14167,6 +14315,7 @@ Managed external skills are not modified.`,
     const ok = await persistActive(new Set(snapshot.active), {
       clearUndo: true,
       managedOverride: new Set(snapshot.managed),
+      appliedPackages: snapshot.appliedPackages,
       silent: true
     });
     if (ok) showToast(app, t("undo.success"), "success");
@@ -14210,9 +14359,46 @@ Managed external skills are not modified.`,
     } else {
       next = /* @__PURE__ */ new Set([...state.active, ...ids]);
     }
-    const ok = await persistActive(next, { silent: true });
+    const plan = planApplyPackage({
+      appliedPackages: state.appliedPackages,
+      name,
+      mode,
+      ids,
+      bankIds: [...bankIds],
+      activeIds: state.active,
+      now: (/* @__PURE__ */ new Date()).toISOString()
+    });
+    const ok = await persistActive(plan.nextActive, { silent: true, appliedPackages: plan.nextApplied });
     if (ok) {
       showToast(app, t(mode === "replace" ? "pkg.applied" : "pkg.added", { name }), "success", {
+        actionLabel: t("common.undo"),
+        onAction: () => undoActive(),
+        duration: 7e3
+      });
+    }
+  }
+  async function removePackage(name) {
+    if (state.saving) return;
+    const record = state.appliedPackages?.[name];
+    if (!record) return;
+    const plan = planRemovePackage({
+      name,
+      appliedPackages: state.appliedPackages,
+      activeIds: state.active,
+      bankIds: state.skills.map((s) => s.id)
+    });
+    const deactivatedLabel = plan.deactivated.length ? plan.deactivated.join(", ") : t("pkg.noneItems");
+    const preservedLabel = plan.preserved.length ? plan.preserved.join(", ") : t("pkg.noneItems");
+    const okConfirm = await confirmAction(app, {
+      title: t("pkg.remove.title", { name }),
+      body: t("pkg.remove.body", { deactivated: deactivatedLabel, preserved: preservedLabel }),
+      confirmLabel: t("pkg.remove.confirm"),
+      danger: true
+    });
+    if (!okConfirm) return;
+    const ok = await persistActive(plan.nextActive, { silent: true, appliedPackages: plan.nextApplied });
+    if (ok) {
+      showToast(app, t("pkg.removed", { name }), "success", {
         actionLabel: t("common.undo"),
         onAction: () => undoActive(),
         duration: 7e3
@@ -14620,6 +14806,7 @@ Managed external skills are not modified.`,
     deactivateAll,
     undoActive,
     applyPackage,
+    removePackage,
     permitExternal,
     revokeExternal,
     toggleExternal,

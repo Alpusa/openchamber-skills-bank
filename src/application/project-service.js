@@ -7,6 +7,7 @@ import {
   applyConfigEdits,
 } from "../domain/config.js";
 import { normalizeProjectPath } from "../domain/usage.js";
+import { normalizePackageRecords } from "../domain/packages.js";
 
 function hashString(value) {
   let hash = 2166136261;
@@ -19,6 +20,10 @@ function hashString(value) {
 
 function consentKey(directory) {
   return `consent:${hashString(normalizeProjectPath(directory))}`;
+}
+
+function packageStateKey(directory) {
+  return `packageState:${hashString(normalizeProjectPath(directory))}`;
 }
 
 export async function findConfigPath(host) {
@@ -85,6 +90,26 @@ export async function saveConsent(host, directory, ids) {
   if (!directory) return;
   try {
     await host.storage.set(consentKey(directory), [...ids]);
+  } catch {
+    /* storage opcional */
+  }
+}
+
+export async function loadPackageState(host, directory) {
+  if (!directory) return {};
+  try {
+    const saved = await host.storage.get(packageStateKey(directory));
+    return normalizePackageRecords(saved);
+  } catch {
+    /* storage opcional */
+  }
+  return {};
+}
+
+export async function savePackageState(host, directory, appliedPackages) {
+  if (!directory) return;
+  try {
+    await host.storage.set(packageStateKey(directory), normalizePackageRecords(appliedPackages));
   } catch {
     /* storage opcional */
   }

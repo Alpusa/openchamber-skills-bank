@@ -6,7 +6,7 @@ OpenChamber extension to manage a personal skills bank per project using native 
 
 - Repository: <https://github.com/Alpusa/openchamber-skills-bank>
 - Install in OpenChamber: [Install Skills Bank](openchamber://extensions/install?url=https%3A%2F%2Fgithub.com%2FAlpusa%2Fopenchamber-skills-bank) · or paste the repository URL in **Settings → Extensions → Add**
-- Version: `0.7.1` · MIT License
+- Version: `0.8.0` · MIT License
 - Tested with OpenChamber `2.10.2` and OpenCode `2.6.4` (requires OpenCode `>=2.2.3` for `skill.use` policies)
 
 ## Features
@@ -20,6 +20,7 @@ OpenChamber extension to manage a personal skills bank per project using native 
   - adds the bank path to `skills`;
   - writes `{ "action": "skill.use", "resource": "<id>", "effect": "allow" | "deny" }` policies for each managed skill;
   - migrates legacy skill rules from `permissions` or `experimental.policies` and preserves unrelated keys, comments and non-skill policies.
+- **Applied package tracking**: applying a package records the skills it links per project; **Remove package** unlinks only the skills added by that package, keeping skills that were already active before applying it (and skills still linked to another applied package).
 - **Invoke on demand**: reads `SKILL.md` and puts its instructions into the chat composer without sending them.
 - **Multilingual UI**: Spanish and English (`Auto` / `Español` / `English` selector in the top bar; `Auto` follows the browser language). The preference is stored per user.
 
@@ -139,7 +140,7 @@ npm run validate
 
 The extension is distributed from this Git repository: OpenChamber copies the package and runs it without building, so `panel/main.js` and `service/bundle.mjs` must stay committed.
 
-Current release: [`v0.7.1`](https://github.com/Alpusa/openchamber-skills-bank/releases/tag/v0.7.1). To publish a new release, follow the full [Publishing guide](docs/en/publishing.md):
+Current release: [`v0.8.0`](https://github.com/Alpusa/openchamber-skills-bank/releases/tag/v0.8.0). To publish a new release, follow the full [Publishing guide](docs/en/publishing.md):
 
 1. `npm ci && npm test && npm run build && npm run validate`
 2. Confirm `panel/main.js` and `service/bundle.mjs` are up to date and committed (`git diff --exit-code -- panel/main.js service/bundle.mjs`).

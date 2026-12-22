@@ -6,6 +6,8 @@ import {
   persistProjectConfig,
   loadConsent,
   saveConsent,
+  loadPackageState,
+  savePackageState,
 } from "./application/project-service.js";
 import { loadBank, loadSkillContent } from "./application/bank-service.js";
 import { discoverProjectSkills } from "./application/discovery-service.js";
@@ -30,6 +32,7 @@ import {
   splitFrontmatter,
 } from "./domain/skills.js";
 import { skillEffect } from "./domain/config.js";
+import { planApplyPackage, planRemovePackage } from "./domain/packages.js";
 import { formatBytes, formatTokens, errorText } from "./ui/format.js";
 import {
   confirmAction,
@@ -81,6 +84,7 @@ const state = {
   detailOpen: false,
   skills: [],
   packages: {},
+  appliedPackages: {},
   active: new Set(),
   managedExternal: new Set(),
   discovered: { external: [], matched: [], unreadable: [] },
@@ -249,6 +253,7 @@ async function loadAll() {
       state.configText = projectConfig.text;
       state.config = projectConfig.config;
       state.managedExternal = await loadConsent(host, state.directory);
+      state.appliedPackages = await loadPackageState(host, state.directory);
       try {
         state.discovered = await discoverProjectSkills(host, {
           config: projectConfig.config,
@@ -274,6 +279,7 @@ async function loadAll() {
     } else {
       state.active = new Set();
       state.managedExternal = new Set();
+      state.appliedPackages = {};
       state.discovered = { external: [], matched: [], unreadable: [] };
       state.configPath = ".opencode/opencode.json";
       state.configText = "";
@@ -347,6 +353,9 @@ async function persistActive(nextActive, options = {}) {
   state.errorRetry = null;
   const previous = new Set(state.active);
   const previousManaged = new Set(state.managedExternal);
+  const previousApplied = state.appliedPackages;
+  const hasAppliedChange = Object.prototype.hasOwnProperty.call(options, "appliedPackages");
+  if (hasAppliedChange) state.appliedPackages = options.appliedPackages;
   const managed = options.managedOverride || state.managedExternal;
   renderAll(app);
   try {
@@ -362,9 +371,15 @@ async function persistActive(nextActive, options = {}) {
       state.managedExternal = new Set(managed);
       await saveConsent(host, state.directory, state.managedExternal);
     }
+    if (hasAppliedChange) await savePackageState(host, state.directory, state.appliedPackages);
     state.undo = options.clearUndo
       ? null
-      : { active: previous, managed: previousManaged, selectedId: state.selectedId };
+      : {
+          active: previous,
+          managed: previousManaged,
+          appliedPackages: previousApplied,
+          selectedId: state.selectedId,
+        };
     const count = activeEntries(state).length;
     if (!options.silent) {
       showToast(
@@ -388,6 +403,7 @@ async function persistActive(nextActive, options = {}) {
   } catch (error) {
     state.active = previous;
     state.managedExternal = previousManaged;
+    state.appliedPackages = previousApplied;
     setError(app, errorText(error), {
       title: t("error.saveConfig"),
     });
@@ -454,6 +470,7 @@ async function undoActive() {
   const ok = await persistActive(new Set(snapshot.active), {
     clearUndo: true,
     managedOverride: new Set(snapshot.managed),
+    appliedPackages: snapshot.appliedPackages,
     silent: true,
   });
   if (ok) showToast(app, t("undo.success"), "success");
@@ -498,9 +515,47 @@ async function applyPackage(name, mode) {
   } else {
     next = new Set([...state.active, ...ids]);
   }
-  const ok = await persistActive(next, { silent: true });
+  const plan = planApplyPackage({
+    appliedPackages: state.appliedPackages,
+    name,
+    mode,
+    ids,
+    bankIds: [...bankIds],
+    activeIds: state.active,
+    now: new Date().toISOString(),
+  });
+  const ok = await persistActive(plan.nextActive, { silent: true, appliedPackages: plan.nextApplied });
   if (ok) {
     showToast(app, t(mode === "replace" ? "pkg.applied" : "pkg.added", { name }), "success", {
+      actionLabel: t("common.undo"),
+      onAction: () => undoActive(),
+      duration: 7000,
+    });
+  }
+}
+
+async function removePackage(name) {
+  if (state.saving) return;
+  const record = state.appliedPackages?.[name];
+  if (!record) return;
+  const plan = planRemovePackage({
+    name,
+    appliedPackages: state.appliedPackages,
+    activeIds: state.active,
+    bankIds: state.skills.map((s) => s.id),
+  });
+  const deactivatedLabel = plan.deactivated.length ? plan.deactivated.join(", ") : t("pkg.noneItems");
+  const preservedLabel = plan.preserved.length ? plan.preserved.join(", ") : t("pkg.noneItems");
+  const okConfirm = await confirmAction(app, {
+    title: t("pkg.remove.title", { name }),
+    body: t("pkg.remove.body", { deactivated: deactivatedLabel, preserved: preservedLabel }),
+    confirmLabel: t("pkg.remove.confirm"),
+    danger: true,
+  });
+  if (!okConfirm) return;
+  const ok = await persistActive(plan.nextActive, { silent: true, appliedPackages: plan.nextApplied });
+  if (ok) {
+    showToast(app, t("pkg.removed", { name }), "success", {
       actionLabel: t("common.undo"),
       onAction: () => undoActive(),
       duration: 7000,
@@ -945,6 +1000,7 @@ const actions = {
   deactivateAll,
   undoActive,
   applyPackage,
+  removePackage,
   permitExternal,
   revokeExternal,
   toggleExternal,

@@ -4,6 +4,14 @@
 
 Todos los cambios relevantes del proyecto se documentan aquí. El formato sigue [Keep a Changelog](https://keepachangelog.com/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.8.0] - 2026-12-22
+
+### Añadido
+- Seguimiento por proyecto de paquetes aplicados: al aplicar un paquete se registran las skills vinculadas y las skills del banco que estaban activas antes de aplicarlo.
+- Acción **Quitar paquete** en cada tarjeta de paquete aplicado: desvincula solo las skills añadidas por ese paquete, conserva las que ya estaban activas antes de aplicarlo, mantiene las que siguen vinculadas a otro paquete aplicado y admite Deshacer.
+- Helpers de dominio `src/domain/packages.js` con planificación de aplicar/quitar paquetes y estado persistido en el almacenamiento de la extensión (textos y confirmación EN/ES incluidos).
+- Pruebas de eliminación de paquetes (conservar base, restaurar replace, paquetes solapados, registros inválidos); la suite pasa a 38 pruebas.
+
 ## [0.7.1] - 2026-12-18
 
 ### Cambiado

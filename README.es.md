@@ -6,7 +6,7 @@ Extensión de OpenChamber para gestionar un banco personal de skills por proyect
 
 - Repositorio: <https://github.com/Alpusa/openchamber-skills-bank>
 - Instalar en OpenChamber: [Instalar Skills Bank](openchamber://extensions/install?url=https%3A%2F%2Fgithub.com%2FAlpusa%2Fopenchamber-skills-bank) · o pega la URL del repositorio en **Configuración → Extensiones → Añadir**
-- Versión: `0.7.1` · Licencia MIT
+- Versión: `0.8.0` · Licencia MIT
 - Probado con OpenChamber `2.10.2` y OpenCode `2.6.4` (requiere OpenCode `>=2.2.3` para `skill.use` policies)
 
 ## Qué hace
@@ -20,6 +20,7 @@ Extensión de OpenChamber para gestionar un banco personal de skills por proyect
   - añade la ruta del banco a `skills`;
   - escribe `{ "action": "skill.use", "resource": "<id>", "effect": "allow" | "deny" }` para cada skill gestionada;
   - migra reglas antiguas de skills en `permissions` o `experimental.policies` y conserva claves ajenas, comentarios y policies que no sean de skills.
+- **Paquetes aplicados con seguimiento**: al aplicar un paquete se registran por proyecto las skills que vincula; **Quitar paquete** desvincula solo las skills añadidas por ese paquete y conserva las que ya estaban activas antes de aplicarlo (y las que siguen vinculadas a otro paquete aplicado).
 - **Invocar bajo demanda**: lee `SKILL.md` y coloca sus instrucciones en el cuadro de chat sin enviarlas.
 - **Interfaz multiidioma**: español e inglés (selector `Auto` / `Español` / `English` en la barra superior; `Auto` detecta el idioma del navegador). La preferencia se guarda por usuario.
 
@@ -139,7 +140,7 @@ npm run validate
 
 La extensión se distribuye desde este repositorio Git: OpenChamber copia el paquete y lo ejecuta sin compilar, así que `panel/main.js` y `service/bundle.mjs` deben permanecer versionados.
 
-Release actual: [`v0.7.1`](https://github.com/Alpusa/openchamber-skills-bank/releases/tag/v0.7.1). Para publicar una nueva release, sigue la [Guía de publicación](docs/es/publishing.md):
+Release actual: [`v0.8.0`](https://github.com/Alpusa/openchamber-skills-bank/releases/tag/v0.8.0). Para publicar una nueva release, sigue la [Guía de publicación](docs/es/publishing.md):
 
 1. `npm ci && npm test && npm run build && npm run validate`
 2. Confirma que `panel/main.js` y `service/bundle.mjs` están actualizados y commiteados (`git diff --exit-code -- panel/main.js service/bundle.mjs`).

@@ -27,7 +27,7 @@ git diff --exit-code -- panel/main.js service/bundle.mjs
 bunx openchamber-guest-check .
 ```
 
-- `npm test`: 34 tests covering domain rules, canonical/migrated policies, JSONC, discovery, usage aggregation, import/move/rollback, HTTP service security and i18n parity.
+- `npm test`: 38 tests covering domain rules, package apply/remove, canonical/migrated policies, JSONC, discovery, usage aggregation, import/move/rollback, HTTP service security and i18n parity.
 - `npm run build`: regenerates both committed bundles; CI fails if they differ after build.
 - `npm run validate`: parses `package.json` with `@openchamber/sdk/schemas` (`parseManifestJson`) and runs local packaging checks equivalent to `openchamber-guest-check` (declared icon, panel, service and plugin entries exist, panel loads a built `.js`, service bundle does not import `@openchamber/sdk` and reads `OPENCHAMBER_SERVICE_PORT`). CI also runs the official `bunx openchamber-guest-check .`.
 - License: project is MIT (`LICENSE`); bundled third-party components are listed in `THIRD_PARTY_NOTICES.md`.
@@ -39,18 +39,18 @@ bunx openchamber-guest-check .
 2. Update `CHANGELOG.md` and `CHANGELOG.es.md` under the same version heading.
 3. Review user-facing docs in both languages: `README.md`, `README.es.md`, `docs/en/**`, `docs/es/**`.
 
-Current release: `0.7.1`.
+Current release: `0.8.0`.
 
 ## 3. Commit and tag
 
-The commands below use the current release `v0.7.1` as an example; replace `v0.7.1` with the new version.
+The commands below use the current release `v0.8.0` as an example; replace `v0.8.0` with the new version.
 
 ```bash
 git add -A
-git commit -m "release: v0.7.1"
-git tag -a v0.7.1 -m "Skills Bank v0.7.1"
+git commit -m "release: v0.8.0"
+git tag -a v0.8.0 -m "Skills Bank v0.8.0"
 git push origin main
-git push origin v0.7.1
+git push origin v0.8.0
 ```
 
 Do not tag or push until all checks above pass and the diff has been reviewed.
@@ -58,7 +58,7 @@ Do not tag or push until all checks above pass and the diff has been reviewed.
 ## 4. GitHub release
 
 1. The repository is public. Public visibility is required for directory listing and anonymous URL installs; private repositories can still be installed over SSH or with the user's Git account.
-2. Create a GitHub Release for the tag (current release: `v0.7.1`).
+2. Create a GitHub Release for the tag (current release: `v0.8.0`).
 3. Summarize highlights (bilingual if possible) and link `README.md` / `README.es.md` and `CHANGELOG.md` / `CHANGELOG.es.md`.
 4. Attach no required build artifacts: OpenChamber reads the repository directly.
 5. Optional directory listing: email `feedback@openchamber.dev` with subject `OpenChamber extension for the directory` and the fields `Extension name`, `Repository URL`, `Category` (for this extension: `Agent setup`) and `What it does`.

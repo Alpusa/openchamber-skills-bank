@@ -23,6 +23,7 @@ Pure, deterministic logic with no I/O or host APIs:
 
 - `config.js`: bank path normalization, logical JSONC parsing, native OpenCode `policies` (`action: "skill.use"`, per-ID `allow`/`deny`), migration of legacy `permissions`/`experimental.policies` skill rules, wildcard matching (`*`/`?`) and configuration object building/editing.
 - `skills.js`: tokens, YAML frontmatter, skill model creation and derived selectors (filters, categories, package coverage, active entries, budget, usage per skill).
+- `packages.js`: applied package records and pure apply/remove plans (preserves pre-existing skills and shared links between applied packages).
 - `usage.js`: event parsing/deduplication/retention and temporal aggregation (ranking, heatmap, trend, filters by project, day and hour).
 
 Rule: no file in `domain/` imports `application/`, `ui/`, `infrastructure/` or `@openchamber/sdk`.
@@ -96,6 +97,7 @@ Service validations: `bankPath` must resolve to an allowed, existing bank root; 
 
 - `test/config.test.mjs`: path normalization, canonical `skill.use` policies, legacy migration, JSONC preservation and wildcards.
 - `test/config-wildcards.test.mjs`: `skillEffect` with canonical, experimental and legacy formats (`*` and `?` patterns).
+- `test/packages.test.mjs`: package apply/remove plans, baseline restoration, shared links and malformed record normalization.
 - `test/bank.test.mjs`: frontmatter, tokens, bank loading with a mock host and missing `skills/` graceful state.
 - `test/discover.test.mjs`: external skill detection/classification and unreadable sources.
 - `test/usage.test.mjs`: parsing/deduplication, aggregation, project/day/hour filters and event persistence.
@@ -103,7 +105,7 @@ Service validations: `bankPath` must resolve to an allowed, existing bank root; 
 - `test/service-http.test.mjs`: auth, fail-closed token check, path validation, inspect/import, finalize and rollback over HTTP.
 - `test/i18n.test.mjs`: es/en key parity, interpolation, plural rules and language resolution.
 
-Suites use host port doubles or a temporary HTTP server; OpenChamber does not need to be running. Current suite: 34 tests.
+Suites use host port doubles or a temporary HTTP server; OpenChamber does not need to be running. Current suite: 38 tests.
 
 ## Before / after refactor
 

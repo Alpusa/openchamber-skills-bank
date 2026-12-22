@@ -4,6 +4,14 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.8.0] - 2026-12-22
+
+### Added
+- Per-project applied package tracking: applying a package records the linked skills and the bank skills that were active before applying it.
+- **Remove package** action on each applied package card: unlinks only the skills added by that package, preserves skills that were already active before applying it, keeps skills still linked to another applied package, and supports Undo.
+- Domain helpers `src/domain/packages.js` with package apply/remove planning and persisted package state in extension storage (EN/ES UI strings and confirmation summary included).
+- Package removal tests (baseline preservation, replace restore, overlapping packages, malformed storage records); suite now 38 tests.
+
 ## [0.7.1] - 2026-12-18
 
 ### Changed

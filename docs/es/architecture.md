@@ -23,6 +23,7 @@ Lógica pura y determinista, sin E/S ni APIs del host:
 
 - `config.js`: normalización de rutas del banco, parseo JSONC lógico, `policies` nativas de OpenCode (`action: "skill.use"`, `allow`/`deny` por ID), migración de reglas antiguas de skills en `permissions`/`experimental.policies`, coincidencia con wildcards (`*`/`?`) y construcción/edición del objeto de configuración.
 - `skills.js`: tokens, frontmatter YAML, creación de modelos de skill y selectores derivados (filtros, categorías, cobertura de paquetes, activas, presupuesto, uso por skill).
+- `packages.js`: registros de paquetes aplicados y planes puros de aplicar/quitar (conserva skills previas y vínculos compartidos entre paquetes aplicados).
 - `usage.js`: parseo/deduplicación/retención de eventos y agregación temporal (ranking, heatmap, tendencia, filtros por proyecto, día y hora).
 
 Regla: ningún archivo de `domain/` importa `application/`, `ui/`, `infrastructure/` ni `@openchamber/sdk`.
@@ -96,6 +97,7 @@ Validaciones del servicio: `bankPath` debe resolver a una raíz de banco permiti
 
 - `test/config.test.mjs`: normalización de rutas, policies canónicas `skill.use`, migración legada, preservación de JSONC y wildcards.
 - `test/config-wildcards.test.mjs`: `skillEffect` con formato canónico, experimental y legado (patrones `*` y `?`).
+- `test/packages.test.mjs`: planes de aplicar/quitar paquetes, restauración base, vínculos compartidos y normalización de registros inválidos.
 - `test/bank.test.mjs`: frontmatter, tokens, carga de banco con host simulado y estado vacío si falta `skills/`.
 - `test/discover.test.mjs`: detección y clasificación de skills externas y fuentes no legibles.
 - `test/usage.test.mjs`: parseo/deduplicación, agregados, filtros por proyecto/día/hora y persistencia de eventos.
@@ -103,7 +105,7 @@ Validaciones del servicio: `bankPath` debe resolver a una raíz de banco permiti
 - `test/service-http.test.mjs`: auth, fail-closed sin token, validación de rutas, inspección/importación, finalize y rollback vía HTTP.
 - `test/i18n.test.mjs`: paridad de claves es/en, interpolación, plurales y resolución de idioma.
 
-Las suites usan dobles del puerto `host` o un servidor HTTP temporal; no requieren OpenChamber en ejecución. Suite actual: 34 pruebas.
+Las suites usan dobles del puerto `host` o un servidor HTTP temporal; no requieren OpenChamber en ejecución. Suite actual: 38 pruebas.
 
 ## Antes / después de la refactorización
 

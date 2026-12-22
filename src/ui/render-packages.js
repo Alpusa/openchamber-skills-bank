@@ -6,6 +6,7 @@ function buildPackageCard(app, name) {
   const pkg = state.packages[name];
   const coverage = packageCoverage(state, name);
   const isComplete = coverage.total > 0 && coverage.active === coverage.total;
+  const isApplied = Boolean(state.appliedPackages && state.appliedPackages[name]);
   const isEmpty = coverage.total === 0;
   const card = document.createElement("article");
   card.className = `pkg-card${isComplete ? " is-complete" : coverage.active > 0 ? " is-partial" : ""}${isEmpty ? " is-empty" : ""}`;
@@ -20,7 +21,7 @@ function buildPackageCard(app, name) {
   pkgName.title = name;
   const right = document.createElement("div");
   right.className = "skill-top";
-  if (isComplete) {
+  if (isComplete || isApplied) {
     const done = document.createElement("span");
     done.className = "status-pill ok";
     done.textContent = t("pkg.appliedStatus");
@@ -77,6 +78,17 @@ function buildPackageCard(app, name) {
   addBtn.disabled = state.saving || !state.directory || coverage.total === 0 || isComplete;
   addBtn.addEventListener("click", () => app.actions.applyPackage(name, "add"));
   actions.append(replaceBtn, addBtn);
+  if (isApplied) {
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.className = "btn danger-ghost";
+    removeBtn.textContent = t("pkg.remove");
+    removeBtn.title = t("pkg.removeHint");
+    removeBtn.dataset.focusKey = `pkg-remove:${name}`;
+    removeBtn.disabled = state.saving || !state.directory;
+    removeBtn.addEventListener("click", () => app.actions.removePackage(name));
+    actions.appendChild(removeBtn);
+  }
   card.appendChild(actions);
   return card;
 }
