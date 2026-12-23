@@ -4,6 +4,11 @@
 
 Todos los cambios relevantes del proyecto se documentan aquí. El formato sigue [Keep a Changelog](https://keepachangelog.com/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.9.1] - 2026-12-23
+
+### Corregido
+- Los diálogos de confirmación ya no dependen del envío de `<form method="dialog">`, bloqueado dentro del iframe `sandbox="allow-scripts"` de OpenChamber (sin `allow-forms`). Los botones Cancelar/Confirmar usan listeners `click` y `dialog.close()`, y Escape cancela mediante el evento `cancel`, corrigiendo el bloqueo al quitar paquetes y el resto de confirmaciones.
+
 ## [0.9.0] - 2026-12-22
 
 ### Cambiado

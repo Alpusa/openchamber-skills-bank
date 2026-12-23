@@ -4,6 +4,11 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.9.1] - 2026-12-23
+
+### Fixed
+- Confirmation dialogs no longer rely on `<form method="dialog">` submission, which is blocked inside OpenChamber's `sandbox="allow-scripts"` extension frame (without `allow-forms`). Cancel/Confirm buttons now use click handlers and `dialog.close()`, and Escape cancels through the `cancel` event, fixing the frozen confirmation when removing packages and all other confirmations.
+
 ## [0.9.0] - 2026-12-22
 
 ### Changed

@@ -39,18 +39,18 @@ bunx openchamber-guest-check .
 2. Update `CHANGELOG.md` and `CHANGELOG.es.md` under the same version heading.
 3. Review user-facing docs in both languages: `README.md`, `README.es.md`, `docs/en/**`, `docs/es/**`.
 
-Current release: `0.9.0`.
+Current release: `0.9.1`.
 
 ## 3. Commit and tag
 
-The commands below use the current release `v0.9.0` as an example; replace `v0.9.0` with the new version.
+The commands below use the current release `v0.9.1` as an example; replace `v0.9.1` with the new version.
 
 ```bash
 git add -A
-git commit -m "release: v0.9.0"
-git tag -a v0.9.0 -m "Skills Bank v0.9.0"
+git commit -m "release: v0.9.1"
+git tag -a v0.9.1 -m "Skills Bank v0.9.1"
 git push origin main
-git push origin v0.9.0
+git push origin v0.9.1
 ```
 
 Do not tag or push until all checks above pass and the diff has been reviewed.
@@ -58,7 +58,7 @@ Do not tag or push until all checks above pass and the diff has been reviewed.
 ## 4. GitHub release
 
 1. The repository is public. Public visibility is required for directory listing and anonymous URL installs; private repositories can still be installed over SSH or with the user's Git account.
-2. Create a GitHub Release for the tag (current release: `v0.9.0`).
+2. Create a GitHub Release for the tag (current release: `v0.9.1`).
 3. Summarize highlights (bilingual if possible) and link `README.md` / `README.es.md` and `CHANGELOG.md` / `CHANGELOG.es.md`.
 4. Attach no required build artifacts: OpenChamber reads the repository directly.
 5. Optional directory listing: email `feedback@openchamber.dev` with subject `OpenChamber extension for the directory` and the fields `Extension name`, `Repository URL`, `Category` (for this extension: `Agent setup`) and `What it does`.

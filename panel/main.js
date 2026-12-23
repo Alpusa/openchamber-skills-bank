@@ -12267,19 +12267,44 @@ Managed external skills are not modified.`,
   }
   function confirmAction(app2, { title, body, confirmLabel = t("common.confirm"), danger = false }) {
     const { els: els2 } = app2;
+    const dialog = els2.confirmDialog;
     return new Promise((resolve) => {
+      if (typeof dialog.showModal !== "function") {
+        resolve(false);
+        return;
+      }
+      if (dialog.open) dialog.close("cancel");
       els2.confirmTitle.textContent = title;
       els2.confirmBody.textContent = body;
       els2.confirmOk.textContent = confirmLabel;
       els2.confirmOk.className = `btn ${danger ? "danger-solid" : "primary"}`;
-      els2.confirmDialog.returnValue = "cancel";
-      const onClose = () => {
-        els2.confirmDialog.removeEventListener("close", onClose);
-        resolve(els2.confirmDialog.returnValue === "confirm");
+      dialog.returnValue = "cancel";
+      let settled = false;
+      const cleanup = () => {
+        els2.confirmOk.removeEventListener("click", onConfirm);
+        els2.confirmCancel.removeEventListener("click", onCancelClick);
+        dialog.removeEventListener("cancel", onCancelEvent);
+        dialog.removeEventListener("close", onClose);
       };
-      els2.confirmDialog.addEventListener("close", onClose);
-      if (typeof els2.confirmDialog.showModal === "function") els2.confirmDialog.showModal();
-      else resolve(false);
+      const finish = (confirmed) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (dialog.open) dialog.close(confirmed ? "confirm" : "cancel");
+        resolve(confirmed);
+      };
+      const onConfirm = () => finish(true);
+      const onCancelClick = () => finish(false);
+      const onCancelEvent = (event) => {
+        event.preventDefault();
+        finish(false);
+      };
+      const onClose = () => finish(dialog.returnValue === "confirm");
+      els2.confirmOk.addEventListener("click", onConfirm);
+      els2.confirmCancel.addEventListener("click", onCancelClick);
+      dialog.addEventListener("cancel", onCancelEvent);
+      dialog.addEventListener("close", onClose);
+      dialog.showModal();
     });
   }
   function renderError(app2) {

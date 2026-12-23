@@ -36,19 +36,47 @@ export function showToast(app, message, kind = "info", options = {}) {
 
 export function confirmAction(app, { title, body, confirmLabel = t("common.confirm"), danger = false }) {
   const { els } = app;
+  const dialog = els.confirmDialog;
   return new Promise((resolve) => {
+    if (typeof dialog.showModal !== "function") {
+      resolve(false);
+      return;
+    }
+    if (dialog.open) dialog.close("cancel");
     els.confirmTitle.textContent = title;
     els.confirmBody.textContent = body;
     els.confirmOk.textContent = confirmLabel;
     els.confirmOk.className = `btn ${danger ? "danger-solid" : "primary"}`;
-    els.confirmDialog.returnValue = "cancel";
-    const onClose = () => {
-      els.confirmDialog.removeEventListener("close", onClose);
-      resolve(els.confirmDialog.returnValue === "confirm");
+    dialog.returnValue = "cancel";
+    let settled = false;
+
+    const cleanup = () => {
+      els.confirmOk.removeEventListener("click", onConfirm);
+      els.confirmCancel.removeEventListener("click", onCancelClick);
+      dialog.removeEventListener("cancel", onCancelEvent);
+      dialog.removeEventListener("close", onClose);
     };
-    els.confirmDialog.addEventListener("close", onClose);
-    if (typeof els.confirmDialog.showModal === "function") els.confirmDialog.showModal();
-    else resolve(false);
+    const finish = (confirmed) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (dialog.open) dialog.close(confirmed ? "confirm" : "cancel");
+      resolve(confirmed);
+    };
+    const onConfirm = () => finish(true);
+    const onCancelClick = () => finish(false);
+    const onCancelEvent = (event) => {
+      // Escape dentro del iframe sandbox (sin allow-forms) debe cancelar y cerrar el diálogo.
+      event.preventDefault();
+      finish(false);
+    };
+    const onClose = () => finish(dialog.returnValue === "confirm");
+
+    els.confirmOk.addEventListener("click", onConfirm);
+    els.confirmCancel.addEventListener("click", onCancelClick);
+    dialog.addEventListener("cancel", onCancelEvent);
+    dialog.addEventListener("close", onClose);
+    dialog.showModal();
   });
 }
 
